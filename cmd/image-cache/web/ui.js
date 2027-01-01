@@ -29,6 +29,16 @@
   }
 
   const text = (selector, value) => { document.querySelector(selector).textContent = value || '--' }
+  const renderBlobs = (data) => {
+    const rows = document.querySelector('#blobRows')
+    const items = Array.isArray(data?.items) ? data.items : []
+    if (!items.length) { rows.innerHTML = '<tr><td colspan="3" class="empty">暂无缓存 Blob</td></tr>'; return }
+    rows.innerHTML = items.map((item) => {
+      const date = item.accessed ? new Date(item.accessed / 1000000).toLocaleString('zh-CN') : '--'
+      return `<tr><td title="${item.digest}">${item.digest}</td><td>${formatBytes(Number(item.size))}</td><td>${date}</td></tr>`
+    }).join('')
+  }
+
   const update = (data) => {
     const state = data.state || 'unknown'
     const isLeader = state === 'Leader'
@@ -63,7 +73,7 @@
     document.querySelector('#connectionState').textContent = '连接失败'
     document.querySelector('#connectionState').className = 'status-dot status-dot--error'
   }
-  const load = async () => { try { update(await api('/api/overview')) } catch (error) { showError(error) } }
+  const load = async () => { try { const [overview, blobs] = await Promise.all([api('/api/overview'), api('/api/cache/blobs?limit=20')]); update(overview); renderBlobs(blobs) } catch (error) { showError(error) } }
   const start = () => { load(); timer = setInterval(load, 5000) }
   const stop = () => { clearInterval(timer); if (controller) controller.abort() }
   refreshButton.addEventListener('click', load)

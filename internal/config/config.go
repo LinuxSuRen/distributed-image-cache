@@ -39,6 +39,8 @@ type Config struct {
 	BroadcastAddress  string   `yaml:"broadcast_address"`
 	BroadcastInterval Duration `yaml:"broadcast_interval"`
 	Peers             []string `yaml:"peers"`
+	AdminToken        string   `yaml:"admin_token"`
+	EnableAdminOps    bool     `yaml:"enable_admin_operations"`
 }
 
 func Load(path string) (Config, error) {
@@ -49,6 +51,9 @@ func Load(path string) (Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if token := os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"); token != "" {
+		cfg.AdminToken = token
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -72,6 +77,8 @@ func (c Config) Validate() error {
 		return errors.New("gc_interval must be positive")
 	case c.MaxCacheBytes <= 0:
 		return errors.New("max_cache_bytes must be positive")
+	case c.EnableAdminOps && c.AdminToken == "":
+		return errors.New("admin_token is required when enable_admin_operations is true")
 	}
 	return nil
 }

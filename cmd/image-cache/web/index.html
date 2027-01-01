@@ -69,6 +69,12 @@
         <div class="progress"><span id="usageBar"></span></div>
         <p id="usageDescription" class="muted">--</p>
       </section>
+      <section class="panel cache-panel">
+        <div class="panel-heading"><div><p class="eyebrow">最近访问</p><h3>缓存 Blob</h3></div><span class="muted">显示最近 20 条</span></div>
+        <div class="table-wrap">
+          <table class="blob-table"><thead><tr><th>Digest</th><th>大小</th><th>最近访问</th></tr></thead><tbody id="blobRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table>
+        </div>
+      </section>
     </main>
     <footer class="footer">Distributed Image Cache · 内置管理台</footer>
   </div>

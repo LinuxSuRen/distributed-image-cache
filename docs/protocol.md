@@ -41,3 +41,10 @@ Raft 状态是 Leader 权威来源，广播用于节点发现和可观测性。�
 - `GET /api/overview` 返回当前节点、Leader、上游和本地 CAS 容量统计，响应使用 `{data: ...}` envelope
 - `GET /` 返回内置管理界面
 - `/ui.css` 和 `/ui.js` 是嵌入式静态资源
+
+## 缓存管理 API
+
+- `GET /api/cache/blobs?limit=50` 查询最近访问的 blob，limit 最大为 200
+- `DELETE /api/cache/blobs/<digest>` 删除单个 blob，需要管理员令牌和 `enable_admin_operations: true`
+
+删除接口默认关闭，服务不会因为缺少令牌而拒绝只读查询。

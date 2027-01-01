@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -139,11 +142,10 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ready\n"))
 	})
-	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_, _ = w.Write([]byte("image_cache_up 1\n"))
-	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) { metricsHandler(w, r, blobs, clusterNode) })
 	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) { overviewHandler(w, r, blobs, clusterNode, cfg) })
+	mux.HandleFunc("/api/cache/blobs", func(w http.ResponseWriter, r *http.Request) { cacheBlobsHandler(w, r, blobs, cfg) })
+	mux.HandleFunc("/api/cache/blobs/", func(w http.ResponseWriter, r *http.Request) { cacheBlobHandler(w, r, blobs, cfg) })
 	ui, err := fs.Sub(uiFiles, "web")
 	if err == nil {
 		mux.Handle("/", http.FileServer(http.FS(ui)))
@@ -169,6 +171,93 @@ type cacheOverview struct {
 	Bytes     int64 `json:"bytes"`
 	BlobCount int   `json:"blob_count"`
 	MaxBytes  int64 `json:"max_bytes"`
+}
+
+func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node) {
+	entries, err := blobs.List(r.Context())
+	if err != nil {
+		http.Error(w, "cache metrics unavailable", http.StatusInternalServerError)
+		return
+	}
+	var bytes int64
+	for _, entry := range entries {
+		bytes += entry.Size
+	}
+	state := "standalone"
+	if clusterNode != nil {
+		state = strings.ToLower(clusterNode.State())
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	_, _ = fmt.Fprintf(w, "image_cache_up 1\\nimage_cache_blob_count %d\\nimage_cache_bytes %d\\nimage_cache_raft_state{state=%q} 1\\n", len(entries), bytes, state)
+}
+
+type cacheBlobResponse struct {
+	Digest   string `json:"digest"`
+	Size     int64  `json:"size"`
+	Accessed int64  `json:"accessed"`
+}
+
+func cacheBlobsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, _ config.Config) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持查询缓存条目")
+		return
+	}
+	limit := 50
+	if value, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && value > 0 {
+		limit = value
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	entries, err := blobs.List(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "cache_list_failed", "读取缓存条目失败")
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Accessed > entries[j].Accessed })
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	result := make([]cacheBlobResponse, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, cacheBlobResponse{Digest: entry.Digest, Size: entry.Size, Accessed: entry.Accessed})
+	}
+	writeAPIData(w, map[string]any{"items": result, "count": len(result)})
+}
+
+func cacheBlobHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, cfg config.Config) {
+	if r.Method != http.MethodDelete {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持删除缓存条目")
+		return
+	}
+	if !cfg.EnableAdminOps || !validAdminRequest(r, cfg.AdminToken) {
+		writeAPIError(w, http.StatusForbidden, "admin_required", "缓存删除需要管理员令牌")
+		return
+	}
+	digest := strings.TrimPrefix(r.URL.Path, "/api/cache/blobs/")
+	if digest == "" {
+		writeAPIError(w, http.StatusBadRequest, "digest_required", "缺少 blob digest")
+		return
+	}
+	if err := blobs.Remove(r.Context(), digest); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "cache_delete_failed", "删除缓存条目失败")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func validAdminRequest(r *http.Request, expected string) bool {
+	if expected == "" {
+		return false
+	}
+	provided := strings.TrimSpace(r.Header.Get("Authorization"))
+	if strings.HasPrefix(provided, "Bearer ") {
+		provided = strings.TrimSpace(strings.TrimPrefix(provided, "Bearer "))
+	}
+	if provided == "" {
+		provided = strings.TrimSpace(r.Header.Get("X-Admin-Token"))
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, cfg config.Config) {

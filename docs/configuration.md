@@ -27,3 +27,20 @@ peers:
 ## Raspberry Pi 2B 配置
 
 仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。
+
+## 管理操作令牌
+
+只读管理台不需要令牌。启用缓存删除等管理操作时，必须同时设置：
+
+```yaml
+enable_admin_operations: true
+admin_token: "change-me"
+```
+
+生产环境建议通过环境变量注入，环境变量优先级高于配置文件：
+
+```sh
+export IMAGE_CACHE_ADMIN_TOKEN='strong-random-token'
+```
+
+管理 API 使用 `Authorization: Bearer <token>` 或 `X-Admin-Token`。令牌不会写入日志，也不会由前端自动保存。

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.2
+
+运维增强版本，包含以下能力：
+
+- 管理台显示最近访问的缓存 blob
+- 新增缓存列表 API 和受保护的单 blob 删除 API
+- 管理令牌支持配置文件和 `IMAGE_CACHE_ADMIN_TOKEN` 环境变量
+- Prometheus 指标增加缓存大小、blob 数量和 Raft 状态
+
+
 ## v0.0.1
 
 首个可运行版本，包含以下能力：
