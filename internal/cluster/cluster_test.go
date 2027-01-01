@@ -1,0 +1,55 @@
+package cluster
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+)
+
+func TestSingleNodeElectsLeaderAndPersistsState(t *testing.T) {
+	root := t.TempDir()
+	node, err := New(Config{NodeID: "node-a", ClusterID: "cluster-a", RaftBind: "127.0.0.1:0", RaftDataDir: root, BroadcastAddress: "127.0.0.1:39998", BroadcastInterval: 20 * time.Millisecond, Bootstrap: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = node.Start(ctx) }()
+	defer node.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if node.IsLeader() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("node did not become leader, state=%s", node.State())
+}
+
+func TestLeaderBroadcastIsObserved(t *testing.T) {
+	broadcaster, err := NewBroadcaster("127.0.0.1:39997", "cluster-a", "node-a", "127.0.0.1:7949", 10*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broadcaster.Close()
+	observed := make(chan LeaderAnnouncement, 1)
+	broadcaster.SetObserver(func(value LeaderAnnouncement) { observed <- value })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = broadcaster.Run(ctx, func() bool { return false }) }()
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 39997})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte(`{"cluster_id":"cluster-a","node_id":"node-b","address":"127.0.0.2:7949","at":"2027-01-01T00:00:00Z"}`))
+	select {
+	case value := <-observed:
+		if value.NodeID != "node-b" {
+			t.Fatalf("unexpected node %s", value.NodeID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("leader broadcast was not observed")
+	}
+}

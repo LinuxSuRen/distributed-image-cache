@@ -1,0 +1,25 @@
+# 运行配置
+
+```yaml
+listen: "127.0.0.1:5000"
+peer_listen: "0.0.0.0:7947"
+upstream: "https://registry-1.docker.io"
+storage_path: "./data"
+cache_ttl: "10m"
+gc_interval: "30m"
+max_cache_bytes: 10737418240
+node_id: "node-1"
+cluster_id: "edge-a"
+raft_bind: "0.0.0.0:7949"
+raft_advertise: "10.0.0.2:7949"
+control_peers:
+  - "http://10.0.0.2:5000"
+raft_data_dir: "./data/raft"
+bootstrap: true
+broadcast_address: "255.255.255.255:7948"
+broadcast_interval: "3s"
+peers:
+  - "http://10.0.0.3:7947"
+```
+
+`bootstrap` 只应该由第一个 Raft 节点使用。后续节点通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。

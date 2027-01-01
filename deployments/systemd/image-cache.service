@@ -1,0 +1,19 @@
+[Unit]
+Description=Distributed OCI image cache agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=image-cache
+Group=image-cache
+ExecStart=/usr/local/bin/image-cache --config /etc/image-cache/config.yaml
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/image-cache
+
+[Install]
+WantedBy=multi-user.target

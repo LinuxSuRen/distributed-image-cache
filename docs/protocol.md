@@ -1,0 +1,37 @@
+# 协议和数据层接口
+
+## OCI 代理
+
+代理实现以下只读接口：
+
+- `GET /v2/`
+- `GET /v2/<repository>/manifests/<reference>`
+- `HEAD /v2/<repository>/manifests/<reference>`
+- `GET /v2/<repository>/blobs/<digest>`
+- `HEAD /v2/<repository>/blobs/<digest>`
+
+代理会保留上游 `Content-Type` 和 `Docker-Content-Digest`。blob 写入完成后必须通过 `sha256:<hex>` 校验。
+
+## P2P blob 接口
+
+```text
+GET /cache/v1/blobs/sha256:<hex>
+HEAD /cache/v1/blobs/sha256:<hex>
+```
+
+该接口只读取本节点 CAS，不接受写入。节点列表由 `BlobSource` 负责选择。后续可以新增分块协议或 BitTorrent provider，而不改变 Registry proxy。
+
+## Leader 广播
+
+UDP 广播负载为 JSON：
+
+```json
+{
+  "cluster_id": "edge-a",
+  "node_id": "node-1",
+  "address": "10.0.0.2:7949",
+  "at": "2027-01-01T00:00:00Z"
+}
+```
+
+Raft 状态是 Leader 权威来源，广播用于节点发现和可观测性。数据路径不依赖广播消息。
