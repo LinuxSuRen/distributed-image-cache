@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.8
+
+节点健康增强版本，包含以下能力：
+
+- 新增 peer blob 服务健康探针
+- 新增 `/api/peers` peer 状态接口
+- 管理台展示 peer 可用性和延迟
+- peer 健康探测遵循 cluster token
+
+
 ## v0.0.7
 
 可观测性增强版本，包含以下能力：

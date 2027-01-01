@@ -74,3 +74,17 @@ func TestServerCanRequireClusterToken(t *testing.T) {
 		t.Fatalf("authorized status=%d", response.StatusCode)
 	}
 }
+
+func TestPeerHealthProbe(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewServer(blobs, "secret"))
+	defer server.Close()
+	source := NewSource([]string{server.URL}, "secret")
+	status := source.Health(context.Background())
+	if len(status) != 1 || !status[0].Healthy || status[0].StatusCode != http.StatusOK {
+		t.Fatalf("unexpected peer status %#v", status)
+	}
+}

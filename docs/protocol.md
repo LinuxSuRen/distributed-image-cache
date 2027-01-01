@@ -54,3 +54,6 @@ P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置�
 - `GET /api/nodes` 返回 Raft 成员、地址、投票角色和当前 Leader 标记
 
 Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。
+
+- `GET /api/peers` 探测配置的 peer blob 服务，返回健康状态、HTTP 状态码和延迟
+- `GET /cache/v1/health` 是节点间的轻量健康探针，也遵循 `cluster_token`

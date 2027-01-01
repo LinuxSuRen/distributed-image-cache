@@ -46,6 +46,12 @@
     rows.innerHTML = items.map((item) => `<tr><td>${item.id}${item.local ? '（本机）' : ''}</td><td>${item.address || '--'}</td><td>${item.leader ? 'Leader' : (item.voter ? 'Voter' : 'Observer')}</td></tr>`).join('')
   }
 
+  const renderPeers = (data) => {
+    const rows = document.querySelector('#peerRows'); const items = Array.isArray(data?.items) ? data.items : []
+    if (!items.length) { rows.innerHTML = '<tr><td colspan="3" class="empty">未配置 peer</td></tr>'; return }
+    rows.innerHTML = items.map((item) => `<tr><td>${item.url}</td><td>${item.healthy ? '正常' : '不可用'}</td><td>${item.latency_ms ?? '--'} ms</td></tr>`).join('')
+  }
+
   const update = (data) => {
     const state = data.state || 'unknown'
     const isLeader = state === 'Leader'
@@ -81,7 +87,7 @@
     document.querySelector('#connectionState').textContent = '连接失败'
     document.querySelector('#connectionState').className = 'status-dot status-dot--error'
   }
-  const load = async () => { try { const [overview, blobs, nodes] = await Promise.all([api('/api/overview'), api('/api/cache/blobs?limit=20'), api('/api/nodes')]); update(overview); renderBlobs(blobs); renderNodes(nodes) } catch (error) { showError(error) } }
+  const load = async () => { try { const [overview, blobs, nodes, peers] = await Promise.all([api('/api/overview'), api('/api/cache/blobs?limit=20'), api('/api/nodes'), api('/api/peers')]); update(overview); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers) } catch (error) { showError(error) } }
   const start = () => { load(); timer = setInterval(load, 5000) }
   const stop = () => { clearInterval(timer); if (controller) controller.abort() }
   refreshButton.addEventListener('click', load)

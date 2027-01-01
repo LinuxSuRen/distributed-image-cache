@@ -89,7 +89,7 @@ func run(cfg config.Config) error {
 		defer clusterNode.Close()
 	}
 
-	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg, proxy)}
+	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg, proxy, peers)}
 	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs, cfg.ClusterToken)}
 	errorsCh := make(chan error, 2)
 	go func() {
@@ -130,7 +130,7 @@ func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap, ClusterToken: cfg.ClusterToken, RaftTLSCert: cfg.RaftTLSCert, RaftTLSKey: cfg.RaftTLSKey, RaftTLSCA: cfg.RaftTLSCA})
 }
 
-func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config, statsProxy *registry.Proxy) http.Handler {
+func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config, statsProxy *registry.Proxy, peers *p2p.Source) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v2/", proxy)
 	mux.Handle("/v2", proxy)
@@ -149,6 +149,7 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 	mux.HandleFunc("/api/cache/blobs", func(w http.ResponseWriter, r *http.Request) { cacheBlobsHandler(w, r, blobs, cfg) })
 	mux.HandleFunc("/api/cache/blobs/", func(w http.ResponseWriter, r *http.Request) { cacheBlobHandler(w, r, blobs, cfg) })
 	mux.HandleFunc("/api/nodes", func(w http.ResponseWriter, r *http.Request) { nodesHandler(w, r, clusterNode, cfg) })
+	mux.HandleFunc("/api/peers", func(w http.ResponseWriter, r *http.Request) { peersHandler(w, r, peers) })
 	ui, err := fs.Sub(uiFiles, "web")
 	if err == nil {
 		mux.Handle("/", http.FileServer(http.FS(ui)))
@@ -198,6 +199,14 @@ func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.N
 		items = append(items, map[string]any{"id": member.ID, "address": member.Address, "voter": member.Voter, "local": member.ID == cfg.NodeID, "leader": member.Address == clusterNode.Leader()})
 	}
 	writeAPIData(w, map[string]any{"items": items, "count": len(items)})
+}
+
+func peersHandler(w http.ResponseWriter, r *http.Request, peers *p2p.Source) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持查询 peer 状态")
+		return
+	}
+	writeAPIData(w, map[string]any{"items": peers.Health(r.Context())})
 }
 
 func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, proxy *registry.Proxy) {

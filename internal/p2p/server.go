@@ -27,6 +27,15 @@ func NewServer(blobs store.BlobStore, tokens ...string) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/cache/v1/health" {
+		if s.token != "" && !authorized(r, s.token) {
+			http.Error(w, "peer authorization required", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"healthy":true}}`))
+		return
+	}
 	const prefix = "/cache/v1/blobs/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		http.NotFound(w, r)
