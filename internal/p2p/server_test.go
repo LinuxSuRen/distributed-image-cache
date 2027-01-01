@@ -1,7 +1,10 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -86,5 +89,33 @@ func TestPeerHealthProbe(t *testing.T) {
 	status := source.Health(context.Background())
 	if len(status) != 1 || !status[0].Healthy || status[0].StatusCode != http.StatusOK {
 		t.Fatalf("unexpected peer status %#v", status)
+	}
+}
+
+func TestSourceDownloadsLargeBlobInRanges(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("range-data-"), 2<<20)
+	hash := sha256.Sum256(data)
+	digest := "sha256:" + hex.EncodeToString(hash[:])
+	if err := blobs.Put(context.Background(), digest, bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewServer(blobs))
+	defer server.Close()
+	source := NewSource([]string{server.URL})
+	reader, err := source.FetchBlob(context.Background(), "library/test", digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	result, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(result, data) {
+		t.Fatalf("downloaded blob differs, got=%d want=%d", len(result), len(data))
 	}
 }

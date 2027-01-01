@@ -45,7 +45,7 @@ Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide
 ./image-cache version
 ```
 
-当前版本基线是 `v0.0.8`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
+当前版本基线是 `v0.0.9`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
 
 ## 设计文档
 
