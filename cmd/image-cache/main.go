@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"sort"
 	"syscall"
@@ -24,9 +26,26 @@ import (
 //go:embed web/*
 var uiFiles embed.FS
 
+var version = "dev"
+var buildCommit = "unknown"
+var buildDate = "unknown"
+
+func printVersion() {
+	fmt.Printf("%s (%s, %s)\n", version, buildCommit, buildDate)
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		printVersion()
+		return
+	}
+	versionFlag := flag.Bool("version", false, "print version")
 	configPath := flag.String("config", "configs/dev.yaml", "path to configuration")
 	flag.Parse()
+	if *versionFlag {
+		printVersion()
+		return
+	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatal(err)

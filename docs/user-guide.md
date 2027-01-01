@@ -1,0 +1,87 @@
+# 使用说明
+
+## 1. 选择分发方式
+
+### Release 二进制
+
+从 GitHub Release 下载对应平台的压缩包，解压后运行：
+
+```sh
+./image-cache --config /etc/image-cache/config.yaml
+```
+
+### Go 安装
+
+```sh
+go install github.com/LinuxSuRen/distributed-image-cache/cmd/image-cache@v0.0.1
+```
+
+### 容器运行
+
+```sh
+docker run --rm \
+  -p 5000:5000 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
+  -v image-cache-data:/var/lib/image-cache \
+  ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
+```
+
+容器部署时应提供自己的配置文件和上游 Registry 凭据，生产环境应使用 HTTPS。
+
+## 2. 配置 Docker mirror
+
+在运行 Docker daemon 的每台机器上修改 `/etc/docker/daemon.json`：
+
+```json
+{
+  "registry-mirrors": ["http://127.0.0.1:5000"]
+}
+```
+
+然后重启 Docker daemon。安装脚本会保留原有 JSON 字段并幂等地加入 mirror。
+
+## 3. 打开管理台
+
+访问：
+
+```text
+http://<cache-node>:5000/
+```
+
+管理台会显示节点状态、缓存大小、blob 数量、Leader 和上游 Registry。它每 5 秒刷新一次，不需要额外的前端服务。
+
+## 4. 多节点部署
+
+先启动一个 `bootstrap: true` 的节点。其他节点设置唯一的 `node_id`、可访问的 `raft_advertise` 和 `control_peers`：
+
+```yaml
+bootstrap: false
+raft_advertise: "192.168.1.21:7949"
+control_peers:
+  - "http://192.168.1.20:5000"
+peers:
+  - "http://192.168.1.20:7947"
+```
+
+节点会自动请求 Leader 的 join API。blob 数据由 peer 直接传输，Leader 只处理控制面。
+
+## 5. Raspberry Pi 2B
+
+在开发机执行：
+
+```sh
+./deployments/build-pi2.sh
+```
+
+复制 `bin/image-cache-linux-armv7` 到 32 位 Raspberry Pi OS。建议把 `storage_path` 放在 USB SSD 或高耐久 microSD 卡，并使用 `configs/raspberry-pi-2b.yaml` 作为起点。
+
+Pi 2B 适合做边缘缓存节点。首次回源和大量并发拉取会受其 CPU、内存和存储性能影响。
+
+## 6. 常用检查
+
+```sh
+curl http://127.0.0.1:5000/healthz
+curl http://127.0.0.1:5000/readyz
+curl http://127.0.0.1:5000/api/overview
+curl http://127.0.0.1:5000/cluster/status
+./image-cache version
+```
