@@ -3,20 +3,17 @@
   let timer
   let controller
 
-  const api = async (path) => {
-    if (controller) controller.abort()
-    controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 8000)
+  const api = async (path, signal) => {
     try {
-      const response = await fetch(path, { signal: controller.signal, headers: { Accept: 'application/json' } })
+      const response = await fetch(path, { signal, headers: { Accept: 'application/json' } })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error?.message || `请求失败（HTTP ${response.status}）`)
       return body.data ?? body
     } catch (error) {
-      if (error.name === 'AbortError') throw new Error('请求超时，请检查服务状态后重试')
-      if (error instanceof TypeError) throw new Error('无法连接后端服务，请确认服务已启动')
+      if (error.name === 'AbortError') throw error
+      if (error instanceof TypeError) throw new Error(`${path}：无法连接后端服务，请确认服务已启动`)
       throw error
-    } finally { clearTimeout(timeout) }
+    }
   }
 
   const formatBytes = (value) => {
@@ -87,7 +84,31 @@
     document.querySelector('#connectionState').textContent = '连接失败'
     document.querySelector('#connectionState').className = 'status-dot status-dot--error'
   }
-  const load = async () => { try { const [overview, blobs, nodes, peers] = await Promise.all([api('/api/overview'), api('/api/cache/blobs?limit=20'), api('/api/nodes'), api('/api/peers')]); update(overview); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers) } catch (error) { showError(error) } }
+  const load = async () => {
+    if (controller) controller.abort()
+    const currentController = new AbortController()
+    controller = currentController
+    let timedOut = false
+    const timeout = setTimeout(() => { timedOut = true; currentController.abort() }, 8000)
+    try {
+      // Share one signal for this refresh round. Each API request keeps its own
+      // fetch promise, so Promise.all does not cancel sibling requests.
+      const [overview, blobs, nodes, peers] = await Promise.all([
+        api('/api/overview', currentController.signal),
+        api('/api/cache/blobs?limit=20', currentController.signal),
+        api('/api/nodes', currentController.signal),
+        api('/api/peers', currentController.signal),
+      ])
+      update(overview); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
+    } catch (error) {
+      // A newer refresh or page navigation intentionally cancels this round.
+      if (error.name === 'AbortError' && !timedOut) return
+      showError(error.name === 'AbortError' ? new Error('请求超时，请检查服务状态后重试') : error)
+    } finally {
+      clearTimeout(timeout)
+      if (controller === currentController) controller = null
+    }
+  }
   const start = () => { load(); timer = setInterval(load, 5000) }
   const stop = () => { clearInterval(timer); if (controller) controller.abort() }
   refreshButton.addEventListener('click', load)

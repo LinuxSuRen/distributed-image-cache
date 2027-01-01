@@ -2,7 +2,7 @@
 
 ## v0.0.12 当前基线
 
-v0.0.12 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片，并新增 CLI 运维入口。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。`image-cache docker configure` 负责幂等写入 Docker mirror 配置。issue #9 的默认启动路径已覆盖，issue #7 仍在路线图中。
+v0.0.12 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片，修复了管理台并行请求互相取消的问题，并新增 CLI 运维入口。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。`image-cache docker configure` 负责幂等写入 Docker mirror 配置。issue #9 的默认启动路径已覆盖，issue #7 仍在路线图中。
 
 
 已经具备四阶段的最小可运行骨架：

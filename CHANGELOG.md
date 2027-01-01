@@ -8,6 +8,7 @@ CLI 运维入口版本，包含以下能力：
 - 原子、幂等地写入 Docker `registry-mirrors`，保留已有 daemon 配置
 - 可选 `--restart` 通过 systemd 重启 Docker daemon
 - 安装流程复用 CLI，不再用内嵌 Python 逻辑改写 daemon 配置
+- 修复管理台并行请求互相取消导致的“连接失败 / canceled”
 
 ## v0.0.11
 
