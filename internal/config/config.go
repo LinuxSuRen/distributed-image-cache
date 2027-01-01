@@ -44,6 +44,9 @@ type Config struct {
 	ClusterToken      string   `yaml:"cluster_token"`
 	TLSCert           string   `yaml:"tls_cert"`
 	TLSKey            string   `yaml:"tls_key"`
+	RaftTLSCert       string   `yaml:"raft_tls_cert"`
+	RaftTLSKey        string   `yaml:"raft_tls_key"`
+	RaftTLSCA         string   `yaml:"raft_tls_ca"`
 }
 
 func Load(path string) (Config, error) {
@@ -87,6 +90,10 @@ func (c Config) Validate() error {
 		return errors.New("admin_token is required when enable_admin_operations is true")
 	case (c.TLSCert == "") != (c.TLSKey == ""):
 		return errors.New("tls_cert and tls_key must be configured together")
+	case (c.RaftTLSCert == "") != (c.RaftTLSKey == ""):
+		return errors.New("raft_tls_cert and raft_tls_key must be configured together")
+	case c.RaftTLSCert != "" && c.RaftTLSCA == "":
+		return errors.New("raft_tls_ca is required when raft tls is enabled")
 	}
 	return nil
 }

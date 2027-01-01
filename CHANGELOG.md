@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.5
+
+控制面安全版本，包含以下能力：
+
+- Raft transport 支持双向 TLS
+- 支持 CA 校验和节点证书 SAN 校验
+- 节点间 token 和 Raft mTLS 可以同时启用
+
+
 ## v0.0.4
 
 安全边界增强版本，包含以下能力：

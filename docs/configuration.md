@@ -57,3 +57,15 @@ tls_key: "/etc/image-cache/tls/server.key"
 ```
 
 当前 Raft TCP transport 仍需要在可信局域网或受防火墙保护的网络中运行，Raft mTLS 是后续安全里程碑。
+
+## Raft mTLS
+
+在所有集群节点配置同一 CA 签发的节点证书：
+
+```yaml
+raft_tls_cert: "/etc/image-cache/tls/node.crt"
+raft_tls_key: "/etc/image-cache/tls/node.key"
+raft_tls_ca: "/etc/image-cache/tls/cluster-ca.crt"
+```
+
+证书的 SAN 必须包含 `raft_advertise` 中的主机名或 IP。启用后 Raft transport 使用双向 TLS，缺少 CA 或证书不匹配的节点无法建立复制连接。

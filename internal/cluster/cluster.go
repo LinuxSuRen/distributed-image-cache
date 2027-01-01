@@ -26,6 +26,9 @@ type Config struct {
 	BroadcastInterval time.Duration
 	Bootstrap         bool
 	ClusterToken      string
+	RaftTLSCert       string
+	RaftTLSKey        string
+	RaftTLSCA         string
 }
 
 type Node struct {
@@ -62,7 +65,13 @@ func New(cfg Config) (*Node, error) {
 	if cfg.BroadcastInterval <= 0 {
 		cfg.BroadcastInterval = 3 * time.Second
 	}
-	transport, err := raft.NewTCPTransport(cfg.RaftBind, nil, 3, 10*time.Second, io.Discard)
+	var transport *raft.NetworkTransport
+	var err error
+	if cfg.RaftTLSCert != "" {
+		transport, err = newTLSTransport(cfg.RaftBind, cfg.RaftAdvertise, cfg.RaftTLSCert, cfg.RaftTLSKey, cfg.RaftTLSCA)
+	} else {
+		transport, err = raft.NewTCPTransport(cfg.RaftBind, nil, 3, 10*time.Second, io.Discard)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create raft transport: %w", err)
 	}

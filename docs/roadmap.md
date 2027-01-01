@@ -15,9 +15,9 @@
 
 ## 后续里程碑
 
-### M1 安全和可运维性
+### M1 安全和可运维性（进行中）
 
-- 节点间 mTLS 和证书化 Raft transport
+- 证书化 Raft transport（已支持）
 - 管理 API 认证和只读/管理员权限（已支持管理令牌）
 - 配置校验、磁盘预检查和安全默认值（已支持 peer token、join token 和可选 HTTPS）
 - 结构化日志和完整 Prometheus 指标
