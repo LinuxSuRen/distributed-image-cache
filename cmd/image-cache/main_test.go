@@ -76,3 +76,17 @@ func TestCacheManagementAPIRequiresAdminTokenForDelete(t *testing.T) {
 		t.Fatalf("authorized delete status=%d", response.Code)
 	}
 }
+
+func TestNodesAPIWorksInStandaloneMode(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", StoragePath: t.TempDir(), MaxCacheBytes: 1024}
+	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/nodes", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "node-a") {
+		t.Fatalf("unexpected nodes response %d %s", response.Code, response.Body.String())
+	}
+}

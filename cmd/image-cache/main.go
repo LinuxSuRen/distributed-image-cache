@@ -146,6 +146,7 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) { overviewHandler(w, r, blobs, clusterNode, cfg) })
 	mux.HandleFunc("/api/cache/blobs", func(w http.ResponseWriter, r *http.Request) { cacheBlobsHandler(w, r, blobs, cfg) })
 	mux.HandleFunc("/api/cache/blobs/", func(w http.ResponseWriter, r *http.Request) { cacheBlobHandler(w, r, blobs, cfg) })
+	mux.HandleFunc("/api/nodes", func(w http.ResponseWriter, r *http.Request) { nodesHandler(w, r, clusterNode, cfg) })
 	ui, err := fs.Sub(uiFiles, "web")
 	if err == nil {
 		mux.Handle("/", http.FileServer(http.FS(ui)))
@@ -171,6 +172,27 @@ type cacheOverview struct {
 	Bytes     int64 `json:"bytes"`
 	BlobCount int   `json:"blob_count"`
 	MaxBytes  int64 `json:"max_bytes"`
+}
+
+func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.Node, cfg config.Config) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持查询节点")
+		return
+	}
+	if clusterNode == nil {
+		writeAPIData(w, map[string]any{"items": []any{map[string]any{"id": cfg.NodeID, "address": "", "voter": true, "local": true}}, "count": 1})
+		return
+	}
+	members, err := clusterNode.Members()
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "cluster_members_unavailable", "读取集群节点失败")
+		return
+	}
+	items := make([]map[string]any, 0, len(members))
+	for _, member := range members {
+		items = append(items, map[string]any{"id": member.ID, "address": member.Address, "voter": member.Voter, "local": member.ID == cfg.NodeID, "leader": member.Address == clusterNode.Leader()})
+	}
+	writeAPIData(w, map[string]any{"items": items, "count": len(items)})
 }
 
 func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node) {

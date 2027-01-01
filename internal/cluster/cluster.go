@@ -232,6 +232,25 @@ func (n *Node) AutoJoin(ctx context.Context, endpoints []string) {
 	}
 }
 
+type Member struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+	Voter   bool   `json:"voter"`
+}
+
+func (n *Node) Members() ([]Member, error) {
+	future := n.raft.GetConfiguration()
+	if err := future.Error(); err != nil {
+		return nil, err
+	}
+	servers := future.Configuration().Servers
+	result := make([]Member, 0, len(servers))
+	for _, server := range servers {
+		result = append(result, Member{ID: string(server.ID), Address: string(server.Address), Voter: server.Suffrage == raft.Voter})
+	}
+	return result, nil
+}
+
 func (n *Node) Status() map[string]any {
 	return map[string]any{"node_id": n.cfg.NodeID, "cluster_id": n.cfg.ClusterID, "state": n.State(), "leader": n.Leader(), "observed_leader": n.ObservedLeader()}
 }

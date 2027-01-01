@@ -70,6 +70,13 @@
         <p id="usageDescription" class="muted">--</p>
       </section>
       <section class="panel cache-panel">
+        <div class="panel-heading"><div><p class="eyebrow">集群成员</p><h3>节点列表</h3></div><span class="muted">Raft 成员</span></div>
+        <div class="table-wrap">
+          <table class="blob-table"><thead><tr><th>节点</th><th>地址</th><th>角色</th></tr></thead><tbody id="nodeRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table>
+        </div>
+      </section>
+
+      <section class="panel cache-panel">
         <div class="panel-heading"><div><p class="eyebrow">最近访问</p><h3>缓存 Blob</h3></div><span class="muted">显示最近 20 条</span></div>
         <div class="table-wrap">
           <table class="blob-table"><thead><tr><th>Digest</th><th>大小</th><th>最近访问</th></tr></thead><tbody id="blobRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table>
