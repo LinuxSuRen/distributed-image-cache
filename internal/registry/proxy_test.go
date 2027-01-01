@@ -86,3 +86,38 @@ func TestProxyCachesManifestAndBlob(t *testing.T) {
 		t.Fatalf("source calls=%d", source.calls)
 	}
 }
+
+func TestProxyRejectsUnsafeRepositoryAndDigest(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	defer upstream.Close()
+	client, err := NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(fs, client, &testSource{}, t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	response, err := http.Get(server.URL + "/v2/../manifests/latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode == http.StatusOK {
+		t.Fatal("unsafe repository was accepted")
+	}
+	_ = response.Body.Close()
+	response, err = http.Get(server.URL + "/v2/library/test/blobs/sha256:" + strings.Repeat("z", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unexpected status %s", response.Status)
+	}
+	_ = response.Body.Close()
+}

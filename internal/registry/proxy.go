@@ -70,7 +70,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Proxy) serveManifest(w http.ResponseWriter, r *http.Request, repository, reference string) {
-	if repository == "" || reference == "" {
+	if !validRepository(repository) || reference == "" {
 		http.Error(w, "invalid manifest path", http.StatusBadRequest)
 		return
 	}
@@ -102,7 +102,7 @@ func (p *Proxy) serveManifest(w http.ResponseWriter, r *http.Request, repository
 }
 
 func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, digest string) {
-	if repository == "" || !validDigest(digest) {
+	if !validRepository(repository) || !validDigest(digest) {
 		http.Error(w, "invalid blob path", http.StatusBadRequest)
 		return
 	}
@@ -157,7 +157,19 @@ func cacheKey(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 func validDigest(digest string) bool {
-	return len(digest) == 71 && strings.HasPrefix(digest, "sha256:")
+	if len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") {
+		return false
+	}
+	for _, value := range digest[len("sha256:"):] {
+		if !((value >= '0' && value <= '9') || (value >= 'a' && value <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validRepository(repository string) bool {
+	return repository != "" && !strings.Contains(repository, "..") && !strings.ContainsAny(repository, "\\\x00")
 }
 
 func (p *Proxy) readManifest(key string) ([]byte, string, string, bool) {
