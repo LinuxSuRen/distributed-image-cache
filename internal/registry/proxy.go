@@ -15,11 +15,10 @@ import (
 	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
+	"github.com/linuxsuren/distributed-image-cache/pkg/provider"
 )
 
-type BlobSource interface {
-	FetchBlob(ctx context.Context, repository, digest string) (io.ReadCloser, error)
-}
+type BlobSource = provider.BlobSource
 
 type Proxy struct {
 	blobs       store.BlobStore

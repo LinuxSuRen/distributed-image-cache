@@ -48,3 +48,5 @@ Raft 状态是 Leader 权威来源，广播用于节点发现和可观测性。�
 - `DELETE /api/cache/blobs/<digest>` 删除单个 blob，需要管理员令牌和 `enable_admin_operations: true`
 
 删除接口默认关闭，服务不会因为缺少令牌而拒绝只读查询。
+
+P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置继续下载，后续的并行分块 provider 可以复用该接口。

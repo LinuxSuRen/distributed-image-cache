@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
@@ -35,6 +36,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Docker-Content-Digest", digest)
 	if r.Method == http.MethodHead {
+		return
+	}
+	if seeker, ok := reader.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, digest, time.Unix(0, 0), seeker)
 		return
 	}
 	_, _ = io.Copy(w, reader)

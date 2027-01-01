@@ -1,13 +1,13 @@
 # 路线图与差距分析
 
-## v0.0.2 当前基线
+## v0.0.3 当前基线
 
 已经具备四阶段的最小可运行骨架：
 
 | 领域 | 当前能力 | 与目标形态的差距 |
 |---|---|---|
 | Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token | 还没有 push-through、签名策略和完整 Registry 兼容矩阵 |
-| 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 还没有分块传输、并发切片、provider 插件注册机制 |
+| 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口和 HTTP Range，仍缺少并发切片调度和 provider 插件注册机制 |
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播 | 还没有 mTLS、成员认证、网络分区策略和状态重建工具 |
 | 管理台 | 内置只读概览、缓存容量、Leader 状态 | 还没有节点操作、缓存清理、配置编辑、任务和审计页面 |
 | 运维 | systemd、健康检查、GC、升级脚本、Pi 2B 构建 | 还没有签名升级、回滚、备份恢复和安装前检查 |
@@ -24,7 +24,7 @@
 
 验收标准是未经授权的节点不能加入，管理 API 不再默认暴露写操作。
 
-### M2 可扩展数据层
+### M2 可扩展数据层（进行中）
 
 - 将 blob provider 注册抽象公开
 - 分块传输、断点续传和并发下载

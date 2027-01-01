@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.3
+
+数据层扩展版本，包含以下能力：
+
+- 公开 `pkg/provider.BlobSource` 扩展接口
+- peer blob 服务支持 HTTP Range 和断点续传
+- 为后续并行分块 provider 保留兼容协议
+
+
 ## v0.0.2
 
 运维增强版本，包含以下能力：
