@@ -30,22 +30,7 @@ if [ ! -f "$CONFIG_DIR/config.yaml" ]; then
   rm -f "$CONFIG_DIR/config.yaml.bak"
 fi
 
-if [ -f /etc/docker/daemon.json ]; then
-  python3 - "$PREFIX" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path('/etc/docker/daemon.json')
-try:
-    value = json.loads(path.read_text())
-except json.JSONDecodeError as exc:
-    raise SystemExit(f'invalid Docker daemon.json: {exc}')
-mirrors = value.setdefault('registry-mirrors', [])
-if 'http://127.0.0.1:5000' not in mirrors:
-    mirrors.insert(0, 'http://127.0.0.1:5000')
-path.write_text(json.dumps(value, indent=2) + '\n')
-PY
-else
-  printf '%s\n' '{"registry-mirrors":["http://127.0.0.1:5000"]}' > /etc/docker/daemon.json
-fi
+"$PREFIX/bin/image-cache" docker configure --daemon-config /etc/docker/daemon.json
 
 systemctl daemon-reload
 systemctl enable --now image-cache.service

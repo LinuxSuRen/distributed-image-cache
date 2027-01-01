@@ -10,6 +10,16 @@
 
 修改后重启 Docker daemon。原有 JSON 配置必须合并保留，不能覆盖其他字段。
 
+## Docker daemon 配置
+
+节点服务启动不会改写 Docker 配置。安装后可以直接使用 CLI 子命令：
+
+```sh
+sudo image-cache docker configure --daemon-config /etc/docker/daemon.json --restart
+```
+
+命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 依赖 systemd，其他环境执行配置后请按平台方式重启 Docker daemon。
+
 ## 健康检查
 
 - `GET /healthz` 进程存活

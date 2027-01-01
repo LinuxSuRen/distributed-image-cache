@@ -21,6 +21,7 @@ import (
 
 	"github.com/linuxsuren/distributed-image-cache/internal/cluster"
 	"github.com/linuxsuren/distributed-image-cache/internal/config"
+	"github.com/linuxsuren/distributed-image-cache/internal/dockerdaemon"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
 	"github.com/linuxsuren/distributed-image-cache/internal/registry"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
@@ -38,9 +39,24 @@ func printVersion() {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "version" {
-		printVersion()
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version":
+			printVersion()
+			return
+		case "docker":
+			if err := runDockerCommand(os.Args[2:]); err != nil {
+				log.Print(err)
+				os.Exit(2)
+			}
+			return
+		case "docker-mirror":
+			if err := runDockerCommand(append([]string{"configure"}, os.Args[2:]...)); err != nil {
+				log.Print(err)
+				os.Exit(2)
+			}
+			return
+		}
 	}
 	versionFlag := flag.Bool("version", false, "print version")
 	configPath := flag.String("config", config.DefaultPath, "path to configuration (embedded default is used when this file is absent)")
@@ -56,6 +72,52 @@ func main() {
 	if err := run(cfg); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+func runDockerCommand(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: image-cache docker configure [--daemon-config /etc/docker/daemon.json] [--mirror URL] [--restart]")
+	}
+	switch args[0] {
+	case "configure", "configure-mirror", "mirror":
+		return configureDockerMirror(args[1:])
+	default:
+		return fmt.Errorf("unknown docker subcommand %q, use configure", args[0])
+	}
+}
+
+func configureDockerMirror(args []string) error {
+	flags := flag.NewFlagSet("image-cache docker configure", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	path := flags.String("daemon-config", dockerdaemon.DefaultConfigPath, "Docker daemon JSON path")
+	flags.StringVar(path, "config", dockerdaemon.DefaultConfigPath, "alias for --daemon-config")
+	mirror := flags.String("mirror", dockerdaemon.DefaultMirror, "registry mirror URL")
+	restart := flags.Bool("restart", false, "restart Docker with systemd after updating the configuration")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	result, err := dockerdaemon.ConfigureMirror(*path, *mirror)
+	if err != nil {
+		return err
+	}
+	if result.Changed {
+		fmt.Printf("Docker daemon config updated: %s\nregistry mirror: %s\n", result.Path, result.Mirror)
+	} else {
+		fmt.Printf("Docker daemon config already contains mirror: %s\n", result.Mirror)
+	}
+	if *restart {
+		if err := dockerdaemon.Restart(); err != nil {
+			return err
+		}
+		fmt.Println("Docker daemon restarted")
+	}
+	return nil
 }
 
 func run(cfg config.Config) error {

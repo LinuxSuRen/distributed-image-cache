@@ -29,15 +29,20 @@ docker run --rm \
 
 ## 2. 配置 Docker mirror
 
-在运行 Docker daemon 的每台机器上修改 `/etc/docker/daemon.json`：
+推荐使用二进制自带的 CLI 子命令。它会保留已有 JSON 字段，幂等地加入 mirror，并使用临时文件原子替换配置：
 
-```json
-{
-  "registry-mirrors": ["http://127.0.0.1:5000"]
-}
+```sh
+sudo image-cache docker configure --daemon-config /etc/docker/daemon.json
+sudo systemctl restart docker.service
 ```
 
-然后重启 Docker daemon。安装脚本会保留原有 JSON 字段并幂等地加入 mirror。
+Linux + systemd 环境可以让子命令在修改后重启 Docker：
+
+```sh
+sudo image-cache docker configure --restart
+```
+
+普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 只负责安装文件和 systemd 单元，配置动作也委托给同一个 CLI 子命令。
 
 ## 3. 打开管理台
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.12
+
+CLI 运维入口版本，包含以下能力：
+
+- 新增 `image-cache docker configure` 子命令
+- 原子、幂等地写入 Docker `registry-mirrors`，保留已有 daemon 配置
+- 可选 `--restart` 通过 systemd 重启 Docker daemon
+- 安装流程复用 CLI，不再用内嵌 Python 逻辑改写 daemon 配置
+
 ## v0.0.11
 
 Peer provider 可运维性版本，完成 issue #8 的一个垂直切片：

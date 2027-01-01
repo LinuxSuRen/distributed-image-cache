@@ -25,10 +25,10 @@ image-cache
 
 生产环境请显式传入自己的配置文件。内置配置只绑定本机的 `127.0.0.1:5000`，适合首次验证。
 
-Docker daemon 指向本机代理：
+Docker daemon 指向本机代理。推荐使用二进制子命令，它会保留已有配置并幂等写入 mirror：
 
-```json
-{"registry-mirrors":["http://127.0.0.1:5000"]}
+```sh
+sudo image-cache docker configure --restart
 ```
 
 打开管理界面：
@@ -55,7 +55,7 @@ Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide
 ./image-cache version
 ```
 
-当前版本基线是 `v0.0.11`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
+当前版本基线是 `v0.0.12`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
 
 ## 设计文档
 
