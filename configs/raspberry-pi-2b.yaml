@@ -2,6 +2,9 @@
 listen: "0.0.0.0:5000"
 peer_listen: "0.0.0.0:7947"
 upstream: "https://registry-1.docker.io"
+# Optional per-domain upstream aliases. Keep the map small on Pi 2B.
+# upstreams:
+#   ghcr-cache.example: "https://ghcr.io"
 storage_path: "/var/lib/image-cache"
 cache_ttl: "10m"
 gc_interval: "15m"

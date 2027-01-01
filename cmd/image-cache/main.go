@@ -287,7 +287,20 @@ func run(cfg config.Config) error {
 	}
 	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
 	source := registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}
-	proxy, err := registry.NewProxy(blobs, upstream, source, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
+	routes := make(map[string]registry.Route, len(cfg.Upstreams))
+	for domain, endpoint := range cfg.Upstreams {
+		client, err := registry.NewClient(endpoint)
+		if err != nil {
+			return fmt.Errorf("configure upstream for %s: %w", domain, err)
+		}
+		routePeers := p2p.NewSourceForRegistry(cfg.Peers, endpoint, cfg.ClusterToken)
+		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
+	}
+	resolver, err := registry.NewResolver(registry.Route{Name: "default", Client: upstream, Source: source}, routes)
+	if err != nil {
+		return err
+	}
+	proxy, err := registry.NewProxyWithResolver(blobs, resolver, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
 	if err != nil {
 		return err
 	}
@@ -378,13 +391,14 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 }
 
 type overviewResponse struct {
-	NodeID      string        `json:"node_id"`
-	ClusterID   string        `json:"cluster_id"`
-	State       string        `json:"state"`
-	Leader      string        `json:"leader"`
-	Upstream    string        `json:"upstream"`
-	StoragePath string        `json:"storage_path"`
-	Cache       cacheOverview `json:"cache"`
+	NodeID      string            `json:"node_id"`
+	ClusterID   string            `json:"cluster_id"`
+	State       string            `json:"state"`
+	Leader      string            `json:"leader"`
+	Upstream    string            `json:"upstream"`
+	Upstreams   map[string]string `json:"upstreams,omitempty"`
+	StoragePath string            `json:"storage_path"`
+	Cache       cacheOverview     `json:"cache"`
 }
 
 type cacheOverview struct {
@@ -530,7 +544,7 @@ func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSt
 	if proxy != nil {
 		stats = proxy.Stats()
 	}
-	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes, Hits: stats.Hits, Misses: stats.Misses, HitRate: stats.HitRate}}
+	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, Upstreams: cfg.Upstreams, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes, Hits: stats.Hits, Misses: stats.Misses, HitRate: stats.HitRate}}
 	if clusterNode != nil {
 		response.State = clusterNode.State()
 		response.Leader = clusterNode.Leader()

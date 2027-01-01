@@ -55,3 +55,14 @@ func TestLoadWithDefaultKeepsExplicitMissingPathAnError(t *testing.T) {
 		t.Fatal("expected an explicit missing configuration path to fail")
 	}
 }
+
+func TestValidateUpstreamDomainMap(t *testing.T) {
+	cfg := Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", Upstreams: map[string]string{"ghcr-cache.example": "https://ghcr.io"}, StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Upstreams["bad.example"] = "ftp://ghcr.io"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected unsupported upstream scheme to fail")
+	}
+}

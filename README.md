@@ -54,7 +54,7 @@ http://127.0.0.1:5000/
 curl http://127.0.0.1:5000/v2/
 ```
 
-默认上游是 `https://registry-1.docker.io`。生产环境建议使用 HTTPS 上游、节点间 mTLS，以及专用的 Docker Hub 凭据配置。
+默认上游是 `https://registry-1.docker.io`。可以在 `upstreams` 中把缓存 Host 别名映射到多个 Registry。生产环境建议使用 HTTPS 上游、节点间 mTLS，以及专用的 Docker Hub 凭据配置。
 
 ## 安装方式
 
@@ -64,7 +64,7 @@ Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide
 ./image-cache version
 ```
 
-当前版本基线是 `v0.0.13`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
+当前版本基线是 `v0.0.14`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
 
 ## 设计文档
 

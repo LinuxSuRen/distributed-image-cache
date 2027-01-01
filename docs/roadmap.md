@@ -1,15 +1,15 @@
 # 路线图与差距分析
 
-## v0.0.13 当前基线
+## v0.0.14 当前基线
 
-v0.0.13 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片，修复了管理台并行请求互相取消的问题，并新增跨平台 CLI 运维入口。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。`image-cache docker configure` 负责幂等写入 Docker Hub mirror 配置，`image-cache cache list/delete` 覆盖本地缓存管理。issue #9 的默认启动路径已覆盖，issue #7 的跨节点转移仍在路线图中。
+v0.0.14 在 v0.0.13 的基础上增加了按缓存 Host 选择不同上游 Registry 的 `upstreams` 配置。manifest 缓存键包含路由，blob 回源和 peer 健康状态也按 Registry 隔离。Docker Hub 仍使用默认 `upstream`，因为 Docker daemon 的 `registry-mirrors` 不携带原始 Registry 域名。issue #9 的默认启动路径已覆盖，issue #7 的跨节点转移仍在路线图中。
 
 
 已经具备四阶段的最小可运行骨架：
 
 | 领域 | 当前能力 | 与目标形态的差距 |
 |---|---|---|
-| Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token | 还没有 push-through、签名策略和完整 Registry 兼容矩阵 |
+| Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token、按缓存 Host 的多上游路由 | 还没有 push-through、签名策略和完整 Registry 兼容矩阵；同一个缓存 Host 不能从 Docker 请求中推断多个原始 Registry |
 | 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口、HTTP Range、固定大小的并发 Range 分块下载，以及按上游 Registry/repository 的 peer 健康评分和临时熔断，仍缺少 provider 插件注册机制、持久化健康历史和跨节点 Registry 探测 |
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播，重启幂等恢复 | 还没有成员认证、网络分区策略和状态重建工具 |
 | 管理台 | 内置只读概览、缓存容量、Leader 状态、缓存条目 CLI 查询和受保护删除 | 还没有节点操作、跨节点缓存转移、配置编辑、任务和审计页面 |
@@ -34,6 +34,7 @@ v0.0.13 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片�
 - 将 blob provider 注册抽象公开
 - 分块传输、断点续传和并发下载
 - provider 健康评分、超时和熔断（已支持 peer 请求结果记录、成功优先和 30 秒临时熔断）
+- 多 Registry 路由（已支持 `upstreams`，仍缺少运行时热加载和跨 Registry 主动探测）
 - 保留 HTTP provider，并增加可选 BitTorrent/Dragonfly 适配层
 
 验收标准是替换 provider 不需要修改 Registry proxy。

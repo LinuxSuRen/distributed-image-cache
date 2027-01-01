@@ -46,6 +46,17 @@ Linux 优先使用 `systemctl try-restart docker.service`。macOS 和 Windows �
 
 Docker 官方的 `registry-mirrors` 只用于 Docker Hub。对于其他 Registry，请在镜像引用中使用缓存节点的 Registry 地址，或使用目标运行时自己的 registry 配置机制。CLI 不会写入 Docker daemon 不认识的通用 `registries` 字段。
 
+服务支持按域名选择不同上游。在配置中用缓存别名作为 key：
+
+```yaml
+upstream: "https://registry-1.docker.io"
+upstreams:
+  ghcr-cache.example: "https://ghcr.io"
+  quay-cache.example: "https://quay.io"
+```
+
+把 `ghcr-cache.example` 和 `quay-cache.example` 解析到缓存节点后，使用 `ghcr-cache.example/org/image:tag` 或 `quay-cache.example/org/image:tag` 拉取。反向代理也可以传递 `X-Registry-Host` 来选择已配置的映射。未匹配的 Host 使用默认 `upstream`，服务不会根据请求动态访问未配置的域名。
+
 普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 只负责安装文件和 systemd 单元，配置动作也委托给同一个 CLI 子命令。
 
 ## 3. 打开管理台

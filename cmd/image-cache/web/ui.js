@@ -68,6 +68,8 @@
     text('#raftState', state)
     text('#raftLeader', data.leader || '尚未选出')
     text('#upstream', data.upstream)
+    const routes = Object.entries(data.upstreams || {}).sort(([left], [right]) => left.localeCompare(right))
+    text('#upstreamRoutes', routes.length ? routes.map(([domain, endpoint]) => `${domain} → ${endpoint}`).join('，') : '未配置')
     text('#storagePath', data.storage_path)
     text('#clusterBadge', data.cluster_id || '单节点模式')
     text('#usagePercent', `${percent}%`)

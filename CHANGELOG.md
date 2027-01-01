@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.14
+
+多 Registry 上游路由版本，包含以下能力：
+
+- 配置 `upstreams`，按缓存 Host 或 `X-Registry-Host` 选择不同上游 Registry
+- manifest 缓存键包含路由，避免相同仓库名在不同 Registry 之间串缓存
+- peer provider 与上游回源按 Registry 路由隔离健康状态
+- 管理台概览显示域名上游映射
+- 补充 Docker 客户端 DNS 别名、默认上游和请求头边界说明
+
 ## v0.0.13
 
 CLI 运维和跨平台增强版本，包含以下能力：

@@ -22,6 +22,8 @@ sudo image-cache docker configure --daemon-config /etc/docker/daemon.json --rest
 
 Docker 官方的 `registry-mirrors` 只对 Docker Hub 生效。其他 Registry 需要显式使用缓存节点地址，或由 containerd/Podman 等运行时的 registry 配置完成。此命令不会写入 Docker daemon 不支持的通用 `registries` 字段。
 
+同一个缓存服务可以在配置文件中用 `upstreams` 为不同的缓存 Host 设置不同的上游 Registry。路由依据请求 Host 或受信任反向代理传入的 `X-Registry-Host`，未匹配时回到 `upstream`。Docker daemon 的 Docker Hub mirror 不携带原始 Registry 域名，所以多 Registry 场景应为每个上游使用一个指向缓存节点的 DNS 别名，并在镜像名称中使用该别名。
+
 ## 缓存条目管理
 
 可以使用 CLI 查看当前节点最近访问的 blob。默认连接本机管理台：

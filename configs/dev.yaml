@@ -1,6 +1,10 @@
 listen: "127.0.0.1:5000"
 peer_listen: "0.0.0.0:7947"
 upstream: "https://registry-1.docker.io"
+# Optional cache host aliases. A request whose Host or X-Registry-Host matches
+# a key is fetched from the corresponding upstream instead of the default.
+# upstreams:
+#   ghcr-cache.example: "https://ghcr.io"
 storage_path: "./data"
 cache_ttl: "10m"
 gc_interval: "30m"

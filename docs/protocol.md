@@ -10,7 +10,7 @@
 - `GET /v2/<repository>/blobs/<digest>`
 - `HEAD /v2/<repository>/blobs/<digest>`
 
-代理会保留上游 `Content-Type` 和 `Docker-Content-Digest`。blob 写入完成后必须通过 `sha256:<hex>` 校验。
+代理会保留上游 `Content-Type` 和 `Docker-Content-Digest`。blob 写入完成后必须通过 `sha256:<hex>` 校验。配置 `upstreams` 后，manifest 和 blob 请求根据缓存 Host 或 `X-Registry-Host` 选择对应 Registry，未匹配请求使用默认 `upstream`。manifest 缓存键包含路由名称，避免不同 Registry 的同名仓库发生串缓存。
 
 ## P2P blob 接口
 

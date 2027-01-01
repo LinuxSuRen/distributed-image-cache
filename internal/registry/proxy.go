@@ -23,8 +23,7 @@ type BlobSource = provider.BlobSource
 
 type Proxy struct {
 	blobs       store.BlobStore
-	upstream    *Client
-	source      BlobSource
+	resolver    *Resolver
 	manifestDir string
 	ttl         time.Duration
 	mu          sync.Mutex
@@ -33,13 +32,21 @@ type Proxy struct {
 }
 
 func NewProxy(blobs store.BlobStore, upstream *Client, source BlobSource, manifestDir string, ttl time.Duration) (*Proxy, error) {
-	if blobs == nil || upstream == nil || source == nil {
+	resolver, err := NewResolver(Route{Client: upstream, Source: source}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("proxy dependencies are required: %w", err)
+	}
+	return NewProxyWithResolver(blobs, resolver, manifestDir, ttl)
+}
+
+func NewProxyWithResolver(blobs store.BlobStore, resolver *Resolver, manifestDir string, ttl time.Duration) (*Proxy, error) {
+	if blobs == nil || resolver == nil {
 		return nil, errors.New("proxy dependencies are required")
 	}
 	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create manifest cache: %w", err)
 	}
-	return &Proxy{blobs: blobs, upstream: upstream, source: source, manifestDir: manifestDir, ttl: ttl}, nil
+	return &Proxy{blobs: blobs, resolver: resolver, manifestDir: manifestDir, ttl: ttl}, nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -76,13 +83,14 @@ func (p *Proxy) serveManifest(w http.ResponseWriter, r *http.Request, repository
 		http.Error(w, "invalid manifest path", http.StatusBadRequest)
 		return
 	}
-	key := cacheKey(repository + "@" + reference + "@" + r.Header.Get("Accept"))
+	route := p.resolver.Resolve(r)
+	key := cacheKey(route.Name + "@" + repository + "@" + reference + "@" + r.Header.Get("Accept"))
 	cached, contentType, digest, ok := p.readManifest(key)
 	if ok {
 		writeManifest(w, cached, contentType, digest, r.Method == http.MethodHead)
 		return
 	}
-	response, err := p.upstream.FetchManifest(r.Context(), repository, reference, r.Header.Get("Accept"))
+	response, err := route.Client.FetchManifest(r.Context(), repository, reference, r.Header.Get("Accept"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -108,13 +116,14 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 		http.Error(w, "invalid blob path", http.StatusBadRequest)
 		return
 	}
+	route := p.resolver.Resolve(r)
 	reader, err := p.blobs.Open(r.Context(), digest)
 	if err == nil {
 		atomic.AddUint64(&p.hits, 1)
 	}
 	if err != nil {
 		atomic.AddUint64(&p.misses, 1)
-		reader, err = p.source.FetchBlob(r.Context(), repository, digest)
+		reader, err = route.Source.FetchBlob(r.Context(), repository, digest)
 		if err == nil {
 			err = p.blobs.Put(r.Context(), digest, reader)
 			_ = reader.Close()

@@ -21,7 +21,7 @@ func TestManagementAPIAndEmbeddedUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", StoragePath: t.TempDir(), MaxCacheBytes: 1024}
+	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", Upstreams: map[string]string{"ghcr-cache.example": "https://ghcr.io"}, StoragePath: t.TempDir(), MaxCacheBytes: 1024}
 	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg, nil, p2p.NewSource(nil))
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
@@ -35,7 +35,7 @@ func TestManagementAPIAndEmbeddedUI(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Data.NodeID != "node-a" || envelope.Data.Cache.BlobCount != 0 {
+	if envelope.Data.NodeID != "node-a" || envelope.Data.Cache.BlobCount != 0 || envelope.Data.Upstreams["ghcr-cache.example"] != "https://ghcr.io" {
 		t.Fatalf("unexpected overview %#v", envelope.Data)
 	}
 
