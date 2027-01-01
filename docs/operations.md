@@ -24,3 +24,13 @@ blob 是按 digest 原子提交的临时文件。下载中断时临时文件会�
 ## 当前限制
 
 当前版本的 Leader 广播不承担共识，Raft 状态仍然是选举权威。P2P provider 目前是整 blob HTTP 传输，分块下载和 mTLS 将在后续迭代中补齐。
+
+## 内置管理界面
+
+浏览器访问 `http://<node>:5000/` 即可打开控制台。静态资源通过 Go `embed` 编译进二进制，不需要 Node.js、Nginx 或单独的前端进程。控制台每 5 秒读取 `/api/overview`。
+
+## Raspberry Pi 2B
+
+使用 `./deployments/build-pi2.sh` 生成 `linux/arm/v7` 产物。Pi 2B 建议使用 32 位 Raspberry Pi OS，并把缓存目录放在可靠的 USB SSD 或高耐久 microSD 卡。由于 Pi 2B 只有有限的 CPU 和内存，systemd 单元会设置 `GOMAXPROCS=4` 和 `GOMEMLIMIT=512MiB`。
+
+Pi 2B 适合做局域网边缘缓存节点。镜像首次回源、多个节点同时下载和低速存储清理仍然会受设备性能影响。

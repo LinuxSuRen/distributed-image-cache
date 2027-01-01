@@ -1,0 +1,72 @@
+(() => {
+  const refreshButton = document.querySelector('#refreshButton')
+  let timer
+  let controller
+
+  const api = async (path) => {
+    if (controller) controller.abort()
+    controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 8000)
+    try {
+      const response = await fetch(path, { signal: controller.signal, headers: { Accept: 'application/json' } })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(body.error?.message || `请求失败（HTTP ${response.status}）`)
+      return body.data ?? body
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('请求超时，请检查服务状态后重试')
+      if (error instanceof TypeError) throw new Error('无法连接后端服务，请确认服务已启动')
+      throw error
+    } finally { clearTimeout(timeout) }
+  }
+
+  const formatBytes = (value) => {
+    if (!Number.isFinite(value)) return '--'
+    const units = ['B', 'KB', 'MB', 'GB', 'TB']
+    let index = 0
+    let amount = value
+    while (amount >= 1024 && index < units.length - 1) { amount /= 1024; index += 1 }
+    return `${amount.toFixed(amount >= 10 || index === 0 ? 0 : 1)} ${units[index]}`
+  }
+
+  const text = (selector, value) => { document.querySelector(selector).textContent = value || '--' }
+  const update = (data) => {
+    const state = data.state || 'unknown'
+    const isLeader = state === 'Leader'
+    const used = Number(data.cache?.bytes || 0)
+    const capacity = Number(data.cache?.max_bytes || 0)
+    const percent = capacity > 0 ? Math.min(100, Math.round(used / capacity * 100)) : 0
+    text('#serviceState', '在线')
+    text('#nodeIdentity', data.node_id)
+    text('#cacheSize', formatBytes(used))
+    text('#cacheCapacity', capacity ? `上限 ${formatBytes(capacity)}` : '未设置上限')
+    text('#blobCount', String(data.cache?.blob_count ?? 0))
+    text('#clusterRole', isLeader ? 'Leader' : state)
+    text('#leaderIdentity', data.leader || '尚未选出 Leader')
+    text('#nodeId', data.node_id)
+    text('#clusterId', data.cluster_id)
+    text('#raftState', state)
+    text('#raftLeader', data.leader || '尚未选出')
+    text('#upstream', data.upstream)
+    text('#storagePath', data.storage_path)
+    text('#clusterBadge', data.cluster_id || '单节点模式')
+    text('#usagePercent', `${percent}%`)
+    text('#usageDescription', `${formatBytes(used)} / ${formatBytes(capacity)} · ${data.cache?.blob_count ?? 0} 个 blob`)
+    document.querySelector('#usageBar').style.width = `${percent}%`
+    document.querySelector('#healthMessage').textContent = '服务响应正常'
+    document.querySelector('#connectionState').textContent = '已连接'
+    document.querySelector('#connectionState').className = 'status-dot status-dot--ok'
+    text('#updatedAt', new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+  }
+  const showError = (error) => {
+    text('#serviceState', '不可用')
+    text('#healthMessage', error.message)
+    document.querySelector('#connectionState').textContent = '连接失败'
+    document.querySelector('#connectionState').className = 'status-dot status-dot--error'
+  }
+  const load = async () => { try { update(await api('/api/overview')) } catch (error) { showError(error) } }
+  const start = () => { load(); timer = setInterval(load, 5000) }
+  const stop = () => { clearInterval(timer); if (controller) controller.abort() }
+  refreshButton.addEventListener('click', load)
+  window.addEventListener('beforeunload', stop, { once: true })
+  start()
+})()

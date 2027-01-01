@@ -10,6 +10,8 @@ Group=image-cache
 ExecStart=/usr/local/bin/image-cache --config /etc/image-cache/config.yaml
 Restart=always
 RestartSec=3
+Environment=GOMAXPROCS=4
+Environment=GOMEMLIMIT=512MiB
 LimitNOFILE=65536
 NoNewPrivileges=true
 ProtectSystem=strict

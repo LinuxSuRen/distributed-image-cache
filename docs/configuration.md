@@ -23,3 +23,7 @@ peers:
 ```
 
 `bootstrap` 只应该由第一个 Raft 节点使用。后续节点通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。
+
+## Raspberry Pi 2B 配置
+
+仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。

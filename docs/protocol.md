@@ -35,3 +35,9 @@ UDP 广播负载为 JSON：
 ```
 
 Raft 状态是 Leader 权威来源，广播用于节点发现和可观测性。数据路径不依赖广播消息。
+
+## 管理台 API
+
+- `GET /api/overview` 返回当前节点、Leader、上游和本地 CAS 容量统计，响应使用 `{data: ...}` envelope
+- `GET /` 返回内置管理界面
+- `/ui.css` 和 `/ui.js` 是嵌入式静态资源

@@ -21,6 +21,14 @@ Docker daemon 指向本机代理：
 {"registry-mirrors":["http://127.0.0.1:5000"]}
 ```
 
+打开管理界面：
+
+```text
+http://127.0.0.1:5000/
+```
+
+管理台直接嵌入 `cache-agent`，展示服务状态、缓存容量、blob 数量、Raft Leader 和上游 Registry。
+
 测试代理：
 
 ```sh
@@ -35,3 +43,14 @@ curl http://127.0.0.1:5000/v2/
 - [运行配置](docs/configuration.md)
 - [协议和数据层接口](docs/protocol.md)
 - [部署与自动运维](docs/operations.md)
+
+## Raspberry Pi 2B
+
+Raspberry Pi 2B 使用 ARMv7。仓库提供交叉编译脚本，构建产物可以直接复制到 32 位 Raspberry Pi OS：
+
+```sh
+./deployments/build-pi2.sh
+scp bin/image-cache-linux-armv7 pi@raspberrypi:/tmp/image-cache
+```
+
+目标架构是 `linux/arm/v7`，需要 Raspberry Pi OS 32-bit、可用的 Docker Engine armhf/armv7 安装，以及至少一个局域网上游 Registry。管理界面不需要 Node.js 或独立 Web 服务，适合 Pi 2B 的资源限制。

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101923">
+  <title>Image Cache 控制台</title>
+  <link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="brand-mark" aria-hidden="true">IC</div>
+      <div>
+        <p class="eyebrow">DISTRIBUTED IMAGE CACHE</p>
+        <h1>局域网镜像缓存</h1>
+      </div>
+      <div class="header-meta">
+        <span id="connectionState" class="status-dot status-dot--loading">连接中</span>
+        <span id="updatedAt">--</span>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="hero" aria-labelledby="overviewTitle">
+        <div>
+          <p class="eyebrow">节点概览</p>
+          <h2 id="overviewTitle">缓存服务运行状态</h2>
+          <p class="lede">集中查看当前节点、Leader 选举和本地 blob 缓存。数据每 5 秒自动刷新。</p>
+        </div>
+        <button id="refreshButton" class="button button--primary" type="button">立即刷新</button>
+      </section>
+
+      <section class="metric-grid" aria-label="核心指标">
+        <article class="metric metric--accent"><span>服务状态</span><strong id="serviceState">--</strong><small id="nodeIdentity">--</small></article>
+        <article class="metric"><span>缓存大小</span><strong id="cacheSize">--</strong><small id="cacheCapacity">--</small></article>
+        <article class="metric"><span>Blob 数量</span><strong id="blobCount">--</strong><small>按 digest 去重</small></article>
+        <article class="metric"><span>集群角色</span><strong id="clusterRole">--</strong><small id="leaderIdentity">--</small></article>
+      </section>
+
+      <section class="content-grid">
+        <article class="panel panel--wide">
+          <div class="panel-heading">
+            <div><p class="eyebrow">节点信息</p><h3>控制平面</h3></div>
+            <span id="clusterBadge" class="badge">--</span>
+          </div>
+          <dl class="detail-list">
+            <div><dt>节点 ID</dt><dd id="nodeId">--</dd></div>
+            <div><dt>集群 ID</dt><dd id="clusterId">--</dd></div>
+            <div><dt>Raft 状态</dt><dd id="raftState">--</dd></div>
+            <div><dt>Leader</dt><dd id="raftLeader">--</dd></div>
+            <div><dt>上游 Registry</dt><dd id="upstream">--</dd></div>
+            <div><dt>缓存目录</dt><dd id="storagePath">--</dd></div>
+          </dl>
+        </article>
+
+        <article class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">运行提示</p><h3>健康检查</h3></div></div>
+          <ul class="check-list">
+            <li><span class="check-icon">✓</span><span><strong>本地服务</strong><small id="healthMessage">检查中</small></span></li>
+            <li><span class="check-icon">✓</span><span><strong>数据层</strong><small>CAS digest 校验已启用</small></span></li>
+            <li><span class="check-icon">✓</span><span><strong>管理台</strong><small>内置静态资源，无额外前端服务</small></span></li>
+          </ul>
+        </article>
+      </section>
+
+      <section class="panel cache-panel">
+        <div class="panel-heading"><div><p class="eyebrow">存储使用</p><h3>本地缓存容量</h3></div><strong id="usagePercent">--</strong></div>
+        <div class="progress"><span id="usageBar"></span></div>
+        <p id="usageDescription" class="muted">--</p>
+      </section>
+    </main>
+    <footer class="footer">Distributed Image Cache · 内置管理台</footer>
+  </div>
+  <script src="/ui.js"></script>
+</body>
+</html>

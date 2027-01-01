@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
+	"io/fs"
 	"log"
 	"net/http"
 	"os/signal"
@@ -18,6 +20,9 @@ import (
 	"github.com/linuxsuren/distributed-image-cache/internal/registry"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
+
+//go:embed web/*
+var uiFiles embed.FS
 
 func main() {
 	configPath := flag.String("config", "configs/dev.yaml", "path to configuration")
@@ -62,7 +67,7 @@ func run(cfg config.Config) error {
 		defer clusterNode.Close()
 	}
 
-	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode)}
+	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg)}
 	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs)}
 	errorsCh := make(chan error, 2)
 	go func() {
@@ -103,7 +108,7 @@ func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap})
 }
 
-func proxyHandler(proxy http.Handler, clusterNode *cluster.Node) http.Handler {
+func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v2/", proxy)
 	mux.Handle("/v2", proxy)
@@ -119,11 +124,60 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		_, _ = w.Write([]byte("image_cache_up 1\n"))
 	})
+	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) { overviewHandler(w, r, blobs, clusterNode, cfg) })
+	ui, err := fs.Sub(uiFiles, "web")
+	if err == nil {
+		mux.Handle("/", http.FileServer(http.FS(ui)))
+	}
 	if clusterNode != nil {
 		mux.HandleFunc("/cluster/v1/join", clusterNode.JoinHandler)
 		mux.HandleFunc("/cluster/status", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, clusterNode.Status()) })
 	}
 	return mux
+}
+
+type overviewResponse struct {
+	NodeID      string        `json:"node_id"`
+	ClusterID   string        `json:"cluster_id"`
+	State       string        `json:"state"`
+	Leader      string        `json:"leader"`
+	Upstream    string        `json:"upstream"`
+	StoragePath string        `json:"storage_path"`
+	Cache       cacheOverview `json:"cache"`
+}
+
+type cacheOverview struct {
+	Bytes     int64 `json:"bytes"`
+	BlobCount int   `json:"blob_count"`
+	MaxBytes  int64 `json:"max_bytes"`
+}
+
+func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, cfg config.Config) {
+	entries, err := blobs.List(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "cache_list_failed", "读取缓存状态失败")
+		return
+	}
+	var used int64
+	for _, entry := range entries {
+		used += entry.Size
+	}
+	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes}}
+	if clusterNode != nil {
+		response.State = clusterNode.State()
+		response.Leader = clusterNode.Leader()
+	}
+	writeAPIData(w, response)
+}
+
+func writeAPIData(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": value})
+}
+func writeAPIError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
 func garbageCollector(ctx context.Context, blobs *store.FileStore, maxBytes int64, interval time.Duration) {

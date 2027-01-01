@@ -1,0 +1,18 @@
+# Raspberry Pi 2B profile. Replace node_id, cluster_id, upstream and addresses.
+listen: "0.0.0.0:5000"
+peer_listen: "0.0.0.0:7947"
+upstream: "https://registry-1.docker.io"
+storage_path: "/var/lib/image-cache"
+cache_ttl: "10m"
+gc_interval: "15m"
+max_cache_bytes: 5368709120
+node_id: "pi2b-node-1"
+cluster_id: "edge-cluster"
+raft_bind: "0.0.0.0:7949"
+raft_advertise: "192.168.1.20:7949"
+raft_data_dir: "/var/lib/image-cache/raft"
+bootstrap: true
+broadcast_address: "255.255.255.255:7948"
+broadcast_interval: "5s"
+peers: []
+control_peers: []
