@@ -85,6 +85,10 @@ func TestProxyCachesManifestAndBlob(t *testing.T) {
 	if source.calls != 1 {
 		t.Fatalf("source calls=%d", source.calls)
 	}
+	stats := proxy.Stats()
+	if stats.Hits != 1 || stats.Misses != 1 || stats.HitRate != 0.5 {
+		t.Fatalf("unexpected blob stats %#v", stats)
+	}
 }
 
 func TestProxyRejectsUnsafeRepositoryAndDigest(t *testing.T) {

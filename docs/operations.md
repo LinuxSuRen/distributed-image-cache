@@ -42,3 +42,13 @@ Pi 2B 适合做局域网边缘缓存节点。镜像首次回源、多个节点�
 - 生产环境配置 `tls_cert` 和 `tls_key`
 - 仅开放 Docker mirror、peer 和 Raft 所需端口
 - 在可信局域网之外使用 VPN 或防火墙隔离 Raft 端口
+
+## 可观测性排查
+
+值班时可以先回答以下问题：
+
+- 缓存是否有效：查看 `image_cache_blob_hit_ratio`
+- 回源是否增加：查看 `image_cache_blob_misses_total`
+- 集群是否稳定：查看 `image_cache_raft_state` 和 `/api/nodes`
+
+管理台会同时显示命中率和最近访问的 blob。

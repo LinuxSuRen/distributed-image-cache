@@ -57,6 +57,7 @@
     text('#cacheSize', formatBytes(used))
     text('#cacheCapacity', capacity ? `上限 ${formatBytes(capacity)}` : '未设置上限')
     text('#blobCount', String(data.cache?.blob_count ?? 0))
+    text('#cacheHitRate', `命中率 ${Math.round(Number(data.cache?.hit_rate || 0) * 100)}%`)
     text('#clusterRole', isLeader ? 'Leader' : state)
     text('#leaderIdentity', data.leader || '尚未选出 Leader')
     text('#nodeId', data.node_id)

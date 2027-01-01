@@ -18,7 +18,7 @@ func TestManagementAPIAndEmbeddedUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", StoragePath: t.TempDir(), MaxCacheBytes: 1024}
-	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg)
+	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg, nil)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
 	handler.ServeHTTP(response, request)
@@ -57,7 +57,7 @@ func TestCacheManagementAPIRequiresAdminTokenForDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", StoragePath: t.TempDir(), MaxCacheBytes: 1024, AdminToken: "secret", EnableAdminOps: true}
-	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg)
+	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg, nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/cache/blobs", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), digest) {
@@ -83,7 +83,7 @@ func TestNodesAPIWorksInStandaloneMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: "https://registry.example", StoragePath: t.TempDir(), MaxCacheBytes: 1024}
-	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg)
+	handler := proxyHandler(http.NotFoundHandler(), nil, blobs, cfg, nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/nodes", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "node-a") {

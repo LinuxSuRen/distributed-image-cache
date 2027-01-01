@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
@@ -27,6 +28,8 @@ type Proxy struct {
 	manifestDir string
 	ttl         time.Duration
 	mu          sync.Mutex
+	hits        uint64
+	misses      uint64
 }
 
 func NewProxy(blobs store.BlobStore, upstream *Client, source BlobSource, manifestDir string, ttl time.Duration) (*Proxy, error) {
@@ -106,7 +109,11 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 		return
 	}
 	reader, err := p.blobs.Open(r.Context(), digest)
+	if err == nil {
+		atomic.AddUint64(&p.hits, 1)
+	}
 	if err != nil {
+		atomic.AddUint64(&p.misses, 1)
 		reader, err = p.source.FetchBlob(r.Context(), repository, digest)
 		if err == nil {
 			err = p.blobs.Put(r.Context(), digest, reader)
@@ -147,6 +154,23 @@ func (p *Proxy) blobsInfo(ctx context.Context, digest string) (store.BlobInfo, e
 		}
 	}
 	return store.BlobInfo{}, os.ErrNotExist
+}
+
+type BlobStats struct {
+	Hits    uint64  `json:"hits"`
+	Misses  uint64  `json:"misses"`
+	HitRate float64 `json:"hit_rate"`
+}
+
+func (p *Proxy) Stats() BlobStats {
+	hits := atomic.LoadUint64(&p.hits)
+	misses := atomic.LoadUint64(&p.misses)
+	total := hits + misses
+	rate := float64(0)
+	if total > 0 {
+		rate = float64(hits) / float64(total)
+	}
+	return BlobStats{Hits: hits, Misses: misses, HitRate: rate}
 }
 
 func (p *Proxy) ManifestCacheDir() string { return p.manifestDir }

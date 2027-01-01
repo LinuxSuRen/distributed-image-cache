@@ -89,7 +89,7 @@ func run(cfg config.Config) error {
 		defer clusterNode.Close()
 	}
 
-	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg)}
+	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg, proxy)}
 	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs, cfg.ClusterToken)}
 	errorsCh := make(chan error, 2)
 	go func() {
@@ -130,7 +130,7 @@ func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap, ClusterToken: cfg.ClusterToken, RaftTLSCert: cfg.RaftTLSCert, RaftTLSKey: cfg.RaftTLSKey, RaftTLSCA: cfg.RaftTLSCA})
 }
 
-func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config) http.Handler {
+func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config, statsProxy *registry.Proxy) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v2/", proxy)
 	mux.Handle("/v2", proxy)
@@ -142,8 +142,10 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ready\n"))
 	})
-	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) { metricsHandler(w, r, blobs, clusterNode) })
-	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) { overviewHandler(w, r, blobs, clusterNode, cfg) })
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) { metricsHandler(w, r, blobs, clusterNode, statsProxy) })
+	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) {
+		overviewHandler(w, r, blobs, clusterNode, cfg, statsProxy)
+	})
 	mux.HandleFunc("/api/cache/blobs", func(w http.ResponseWriter, r *http.Request) { cacheBlobsHandler(w, r, blobs, cfg) })
 	mux.HandleFunc("/api/cache/blobs/", func(w http.ResponseWriter, r *http.Request) { cacheBlobHandler(w, r, blobs, cfg) })
 	mux.HandleFunc("/api/nodes", func(w http.ResponseWriter, r *http.Request) { nodesHandler(w, r, clusterNode, cfg) })
@@ -169,9 +171,12 @@ type overviewResponse struct {
 }
 
 type cacheOverview struct {
-	Bytes     int64 `json:"bytes"`
-	BlobCount int   `json:"blob_count"`
-	MaxBytes  int64 `json:"max_bytes"`
+	Bytes     int64   `json:"bytes"`
+	BlobCount int     `json:"blob_count"`
+	MaxBytes  int64   `json:"max_bytes"`
+	Hits      uint64  `json:"hits"`
+	Misses    uint64  `json:"misses"`
+	HitRate   float64 `json:"hit_rate"`
 }
 
 func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.Node, cfg config.Config) {
@@ -195,7 +200,7 @@ func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.N
 	writeAPIData(w, map[string]any{"items": items, "count": len(items)})
 }
 
-func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node) {
+func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, proxy *registry.Proxy) {
 	entries, err := blobs.List(r.Context())
 	if err != nil {
 		http.Error(w, "cache metrics unavailable", http.StatusInternalServerError)
@@ -210,7 +215,11 @@ func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSto
 		state = strings.ToLower(clusterNode.State())
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	_, _ = fmt.Fprintf(w, "image_cache_up 1\\nimage_cache_blob_count %d\\nimage_cache_bytes %d\\nimage_cache_raft_state{state=%q} 1\\n", len(entries), bytes, state)
+	stats := registry.BlobStats{}
+	if proxy != nil {
+		stats = proxy.Stats()
+	}
+	_, _ = fmt.Fprintf(w, "image_cache_up 1\nimage_cache_blob_count %d\nimage_cache_bytes %d\nimage_cache_blob_hits_total %d\nimage_cache_blob_misses_total %d\nimage_cache_blob_hit_ratio %f\nimage_cache_raft_state{state=%q} 1\n", len(entries), bytes, stats.Hits, stats.Misses, stats.HitRate, state)
 }
 
 type cacheBlobResponse struct {
@@ -282,7 +291,7 @@ func validAdminRequest(r *http.Request, expected string) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
-func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, cfg config.Config) {
+func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileStore, clusterNode *cluster.Node, cfg config.Config, proxy *registry.Proxy) {
 	entries, err := blobs.List(r.Context())
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "cache_list_failed", "读取缓存状态失败")
@@ -292,7 +301,11 @@ func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSt
 	for _, entry := range entries {
 		used += entry.Size
 	}
-	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes}}
+	stats := registry.BlobStats{}
+	if proxy != nil {
+		stats = proxy.Stats()
+	}
+	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes, Hits: stats.Hits, Misses: stats.Misses, HitRate: stats.HitRate}}
 	if clusterNode != nil {
 		response.State = clusterNode.State()
 		response.Leader = clusterNode.Leader()

@@ -52,3 +52,5 @@ Raft 状态是 Leader 权威来源，广播用于节点发现和可观测性。�
 P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置继续下载，后续的并行分块 provider 可以复用该接口。
 
 - `GET /api/nodes` 返回 Raft 成员、地址、投票角色和当前 Leader 标记
+
+Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。
