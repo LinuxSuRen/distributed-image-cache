@@ -19,7 +19,7 @@ GET /cache/v1/blobs/sha256:<hex>
 HEAD /cache/v1/blobs/sha256:<hex>
 ```
 
-该接口只读取本节点 CAS，不接受写入。节点列表由 `BlobSource` 负责选择。后续可以新增分块协议或 BitTorrent provider，而不改变 Registry proxy。
+该接口只读取本节点 CAS，不接受写入。节点列表由 `BlobSource` 负责选择。当前 HTTP provider 会按上游 Registry 和 repository 维护本进程内的 peer 结果，优先使用已有成功记录的 peer，连续 3 次网络错误或非 404 失败后暂时跳过该 peer 30 秒。普通的 blob 未命中不会触发熔断。后续可以新增分块协议或 BitTorrent provider，而不改变 Registry proxy。
 
 ## Leader 广播
 
@@ -55,5 +55,5 @@ P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置�
 
 Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。
 
-- `GET /api/peers` 探测配置的 peer blob 服务，返回健康状态、HTTP 状态码和延迟
+- `GET /api/peers` 探测配置的 peer blob 服务，返回健康状态、HTTP 状态码、延迟、自适应选择次数、失败次数、熔断状态和最近一次拉取错误
 - `GET /cache/v1/health` 是节点间的轻量健康探针，也遵循 `cluster_token`

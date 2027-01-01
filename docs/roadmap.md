@@ -1,8 +1,8 @@
 # 路线图与差距分析
 
-## v0.0.10 当前基线
+## v0.0.11 当前基线
 
-v0.0.10 修复了重复 bootstrap 导致的重启失败，并让二进制在默认配置文件不在当前目录时使用内置单节点开发配置。GitHub issue #9 的默认启动路径已覆盖，issue #8 和 #7 仍在路线图中。
+v0.0.11 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。issue #9 的默认启动路径已覆盖，issue #7 仍在路线图中。
 
 
 已经具备四阶段的最小可运行骨架：
@@ -10,7 +10,7 @@ v0.0.10 修复了重复 bootstrap 导致的重启失败，并让二进制在默�
 | 领域 | 当前能力 | 与目标形态的差距 |
 |---|---|---|
 | Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token | 还没有 push-through、签名策略和完整 Registry 兼容矩阵 |
-| 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口和 HTTP Range，已支持固定大小的并发 Range 分块下载，仍缺少 provider 插件注册机制、健康评分和熔断 |
+| 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口、HTTP Range、固定大小的并发 Range 分块下载，以及按上游 Registry/repository 的 peer 健康评分和临时熔断，仍缺少 provider 插件注册机制、持久化健康历史和跨节点 Registry 探测 |
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播，重启幂等恢复 | 还没有成员认证、网络分区策略和状态重建工具 |
 | 管理台 | 内置只读概览、缓存容量、Leader 状态 | 还没有节点操作、缓存清理、配置编辑、任务和审计页面 |
 | 运维 | systemd、健康检查、GC、升级脚本、Pi 2B 构建 | 还没有签名升级、回滚、备份恢复和安装前检查 |
@@ -32,10 +32,12 @@ v0.0.10 修复了重复 bootstrap 导致的重启失败，并让二进制在默�
 
 - 将 blob provider 注册抽象公开
 - 分块传输、断点续传和并发下载
-- provider 健康评分、超时和熔断
+- provider 健康评分、超时和熔断（已支持 peer 请求结果记录、成功优先和 30 秒临时熔断）
 - 保留 HTTP provider，并增加可选 BitTorrent/Dragonfly 适配层
 
 验收标准是替换 provider 不需要修改 Registry proxy。
+
+issue #8 的当前切片只在本节点进程内维护 peer 选择状态。它可以根据实际 blob 请求识别超时、HTTP 错误和成功响应，但还不会跨重启保存历史，也不会主动让 peer 代表某个上游 Registry 执行探测。
 
 ### M3 管理台和控制面
 

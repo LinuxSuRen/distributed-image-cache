@@ -69,7 +69,7 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	peers := p2p.NewSource(cfg.Peers, cfg.ClusterToken)
+	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
 	source := registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}
 	proxy, err := registry.NewProxy(blobs, upstream, source, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
 	if err != nil {

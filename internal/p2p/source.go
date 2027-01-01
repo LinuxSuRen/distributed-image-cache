@@ -15,12 +15,50 @@ import (
 )
 
 type Source struct {
-	peers  []string
-	client *http.Client
-	token  string
+	peers    []string
+	client   *http.Client
+	token    string
+	registry string
+
+	mu     sync.Mutex
+	health map[string]*peerHealth
 }
 
+const (
+	peerCircuitFailureThreshold = 3
+	peerCircuitCooldown         = 30 * time.Second
+	maxPeerHealthEntries        = 1024
+)
+
+type peerHealth struct {
+	successes      uint64
+	failures       uint64
+	consecutiveErr int
+	lastLatency    time.Duration
+	lastError      string
+	openUntil      time.Time
+	lastUsed       time.Time
+}
+
+type peerHTTPError struct {
+	status int
+	text   string
+}
+
+func (e peerHTTPError) Error() string { return e.text }
+
 func NewSource(peers []string, tokens ...string) *Source {
+	return newSource(peers, "", tokens...)
+}
+
+// NewSourceForRegistry creates a peer source whose adaptive state is scoped to
+// one upstream registry. A separate state bucket is kept for every repository
+// so a peer that fails for one image path does not get penalized globally.
+func NewSourceForRegistry(peers []string, registry string, tokens ...string) *Source {
+	return newSource(peers, registry, tokens...)
+}
+
+func newSource(peers []string, registry string, tokens ...string) *Source {
 	normalized := make([]string, 0, len(peers))
 	for _, peer := range peers {
 		peer = strings.TrimRight(strings.TrimSpace(peer), "/")
@@ -32,25 +70,156 @@ func NewSource(peers []string, tokens ...string) *Source {
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	return &Source{peers: normalized, client: &http.Client{Timeout: 10 * time.Minute}, token: token}
+	return &Source{
+		peers:    normalized,
+		client:   &http.Client{Timeout: 10 * time.Minute},
+		token:    token,
+		registry: strings.TrimRight(strings.TrimSpace(registry), "/"),
+		health:   make(map[string]*peerHealth),
+	}
 }
 
 const chunkSize int64 = 8 << 20
 const chunkThreshold int64 = 16 << 20
 
-func (s *Source) FetchBlob(ctx context.Context, _ string, digest string) (io.ReadCloser, error) {
+func (s *Source) FetchBlob(ctx context.Context, repository, digest string) (io.ReadCloser, error) {
+	peers := s.orderedPeers(repository)
 	var lastErr error
-	for _, peer := range s.peers {
+	attempted := 0
+	for _, peer := range peers {
+		attempted++
+		started := time.Now()
 		reader, err := s.fetchPeer(ctx, peer, digest)
+		s.recordResult(repository, peer, time.Since(started), err)
 		if err == nil {
 			return reader, nil
 		}
 		lastErr = err
 	}
+	if attempted == 0 && len(s.peers) > 0 {
+		return nil, fmt.Errorf("all peers are temporarily unavailable for %s", s.selectionKey(repository))
+	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no peer has blob %s", digest)
 	}
 	return nil, lastErr
+}
+
+type orderedPeer struct {
+	peer  string
+	index int
+	state peerHealth
+	open  bool
+}
+
+func (s *Source) orderedPeers(repository string) []string {
+	now := time.Now()
+	s.mu.Lock()
+	ordered := make([]orderedPeer, 0, len(s.peers))
+	for index, peer := range s.peers {
+		state := s.health[s.healthKey(repository, peer)]
+		if state == nil {
+			state = &peerHealth{}
+		}
+		ordered = append(ordered, orderedPeer{peer: peer, index: index, state: *state, open: state.openUntil.After(now)})
+	}
+	s.mu.Unlock()
+
+	available := false
+	for _, item := range ordered {
+		if !item.open {
+			available = true
+			break
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		left, right := ordered[i], ordered[j]
+		if available && left.open != right.open {
+			return !left.open
+		}
+		leftRank := peerRank(left.state)
+		rightRank := peerRank(right.state)
+		if leftRank != rightRank {
+			return leftRank < rightRank
+		}
+		if left.state.lastLatency > 0 && right.state.lastLatency > 0 && left.state.lastLatency != right.state.lastLatency {
+			return left.state.lastLatency < right.state.lastLatency
+		}
+		return left.index < right.index
+	})
+
+	result := make([]string, 0, len(ordered))
+	for _, item := range ordered {
+		if available && item.open {
+			continue
+		}
+		result = append(result, item.peer)
+	}
+	return result
+}
+
+func peerRank(state peerHealth) int {
+	switch {
+	case state.successes > 0 && state.consecutiveErr == 0:
+		return 0
+	case state.successes > uint64(state.consecutiveErr):
+		return 1
+	case state.successes == 0 && state.consecutiveErr == 0:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func (s *Source) recordResult(repository, peer string, latency time.Duration, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.healthKey(repository, peer)
+	state := s.health[key]
+	if state == nil {
+		if len(s.health) >= maxPeerHealthEntries {
+			var oldestKey string
+			var oldest time.Time
+			for candidateKey, candidate := range s.health {
+				if oldestKey == "" || candidate.lastUsed.Before(oldest) {
+					oldestKey = candidateKey
+					oldest = candidate.lastUsed
+				}
+			}
+			delete(s.health, oldestKey)
+		}
+		state = &peerHealth{}
+		s.health[key] = state
+	}
+	state.lastUsed = time.Now()
+	state.lastLatency = latency
+	if err == nil {
+		state.successes++
+		state.consecutiveErr = 0
+		state.lastError = ""
+		state.openUntil = time.Time{}
+		return
+	}
+	state.lastError = err.Error()
+	if httpError, ok := err.(peerHTTPError); ok && httpError.status == http.StatusNotFound {
+		return
+	}
+	state.failures++
+	state.consecutiveErr++
+	if state.consecutiveErr >= peerCircuitFailureThreshold {
+		state.openUntil = time.Now().Add(peerCircuitCooldown)
+	}
+}
+
+func (s *Source) selectionKey(repository string) string {
+	if s.registry == "" {
+		return repository
+	}
+	return s.registry + "/" + repository
+}
+
+func (s *Source) healthKey(repository, peer string) string {
+	return s.selectionKey(repository) + "\x00" + peer
 }
 
 func (s *Source) fetchPeer(ctx context.Context, peer, digest string) (io.ReadCloser, error) {
@@ -66,7 +235,7 @@ func (s *Source) fetchPeer(ctx context.Context, peer, digest string) (io.ReadClo
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
-		return nil, fmt.Errorf("peer %s returned %s", peer, response.Status)
+		return nil, peerHTTPError{status: response.StatusCode, text: fmt.Sprintf("peer %s returned %s", peer, response.Status)}
 	}
 	size, parseErr := strconv.ParseInt(response.Header.Get("Content-Length"), 10, 64)
 	_ = response.Body.Close()
@@ -84,7 +253,7 @@ func (s *Source) fetchPeer(ctx context.Context, peer, digest string) (io.ReadClo
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
-		return nil, fmt.Errorf("peer %s returned %s", peer, response.Status)
+		return nil, peerHTTPError{status: response.StatusCode, text: fmt.Sprintf("peer %s returned %s", peer, response.Status)}
 	}
 	return response.Body, nil
 }
@@ -199,11 +368,15 @@ func (s *Source) setToken(request *http.Request) {
 func (s *Source) Peers() []string { return append([]string(nil), s.peers...) }
 
 type PeerStatus struct {
-	URL        string `json:"url"`
-	Healthy    bool   `json:"healthy"`
-	StatusCode int    `json:"status_code"`
-	LatencyMS  int64  `json:"latency_ms"`
-	Error      string `json:"error,omitempty"`
+	URL            string `json:"url"`
+	Healthy        bool   `json:"healthy"`
+	StatusCode     int    `json:"status_code"`
+	LatencyMS      int64  `json:"latency_ms"`
+	SuccessCount   uint64 `json:"success_count,omitempty"`
+	FailureCount   int    `json:"failure_count,omitempty"`
+	CircuitOpen    bool   `json:"circuit_open"`
+	LastFetchError string `json:"last_fetch_error,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 func (s *Source) Health(ctx context.Context) []PeerStatus {
@@ -217,6 +390,7 @@ func (s *Source) Health(ctx context.Context) []PeerStatus {
 		}
 		if err != nil {
 			status.Error = err.Error()
+			s.addHealthSnapshot(&status, peer)
 			result = append(result, status)
 			continue
 		}
@@ -224,14 +398,33 @@ func (s *Source) Health(ctx context.Context) []PeerStatus {
 		status.LatencyMS = time.Since(started).Milliseconds()
 		if requestErr != nil {
 			status.Error = requestErr.Error()
+			s.addHealthSnapshot(&status, peer)
 			result = append(result, status)
 			continue
 		}
 		status.StatusCode = response.StatusCode
 		status.Healthy = response.StatusCode == http.StatusOK
 		_ = response.Body.Close()
+		s.addHealthSnapshot(&status, peer)
 		result = append(result, status)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].URL < result[j].URL })
 	return result
+}
+
+func (s *Source) addHealthSnapshot(status *PeerStatus, peer string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for key, state := range s.health {
+		if !strings.HasSuffix(key, "\x00"+peer) {
+			continue
+		}
+		status.SuccessCount += state.successes
+		status.FailureCount += int(state.failures)
+		status.CircuitOpen = status.CircuitOpen || state.openUntil.After(now)
+		if status.LastFetchError == "" && state.lastError != "" {
+			status.LastFetchError = state.lastError
+		}
+	}
 }
