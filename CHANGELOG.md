@@ -1,12 +1,22 @@
 # Changelog
 
+## v0.0.13
+
+CLI 运维和跨平台增强版本，包含以下能力：
+
+- 新增 `image-cache cache list` 查看本节点缓存条目
+- 新增 `image-cache cache delete` 通过管理员令牌删除指定 blob
+- `docker configure --restart` 按平台选择 systemd 或 Docker Desktop CLI
+- Docker mirror 配置保留已有 daemon 字段并原子写入
+- 推进 issue #7 的本地缓存管理切片，跨节点转移仍在路线图中
+
 ## v0.0.12
 
 CLI 运维入口版本，包含以下能力：
 
 - 新增 `image-cache docker configure` 子命令
 - 原子、幂等地写入 Docker `registry-mirrors`，保留已有 daemon 配置
-- 可选 `--restart` 通过 systemd 重启 Docker daemon
+- 可选 `--restart` 按平台原生方式重启 Docker daemon，Linux 使用 systemd，macOS/Windows 使用 Docker Desktop CLI
 - 安装流程复用 CLI，不再用内嵌 Python 逻辑改写 daemon 配置
 - 修复管理台并行请求互相取消导致的“连接失败 / canceled”
 

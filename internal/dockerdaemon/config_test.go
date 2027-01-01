@@ -88,3 +88,39 @@ func mustMode(t *testing.T, path string) os.FileMode {
 	}
 	return info.Mode().Perm()
 }
+
+func TestRestartPlanUsesPlatformNativeManager(t *testing.T) {
+	lookPath := func(name string) (string, error) {
+		return "/usr/bin/" + name, nil
+	}
+	linux, err := restartPlan("linux", lookPath)
+	if err != nil || linux.binary != "/usr/bin/systemctl" || len(linux.args) != 2 || linux.args[0] != "try-restart" {
+		t.Fatalf("unexpected Linux restart plan %#v, err=%v", linux, err)
+	}
+	for _, goos := range []string{"darwin", "windows", "freebsd"} {
+		plan, err := restartPlan(goos, lookPath)
+		if err != nil || plan.binary != "/usr/bin/docker" || len(plan.args) != 2 || plan.args[0] != "desktop" || plan.args[1] != "restart" {
+			t.Fatalf("unexpected %s restart plan %#v, err=%v", goos, plan, err)
+		}
+	}
+}
+
+func TestRestartPlanFallsBackToDockerDesktopOnLinux(t *testing.T) {
+	lookPath := func(name string) (string, error) {
+		if name == "systemctl" {
+			return "", os.ErrNotExist
+		}
+		return "/usr/local/bin/docker", nil
+	}
+	plan, err := restartPlan("linux", lookPath)
+	if err != nil || plan.binary != "/usr/local/bin/docker" || plan.args[0] != "desktop" {
+		t.Fatalf("unexpected fallback plan %#v, err=%v", plan, err)
+	}
+}
+
+func TestRestartPlanReportsUnsupportedEnvironmentWithoutDockerCLI(t *testing.T) {
+	plan, err := restartPlan("freebsd", func(string) (string, error) { return "", os.ErrNotExist })
+	if err == nil || plan.binary != "" {
+		t.Fatalf("expected unsupported environment error, plan=%#v err=%v", plan, err)
+	}
+}

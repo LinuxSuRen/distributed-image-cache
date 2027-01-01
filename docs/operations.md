@@ -18,7 +18,27 @@
 sudo image-cache docker configure --daemon-config /etc/docker/daemon.json --restart
 ```
 
-命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 依赖 systemd，其他环境执行配置后请按平台方式重启 Docker daemon。
+命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 会按平台选择管理器。Linux 使用 systemd，macOS 和 Windows 使用 Docker Desktop CLI，其他环境在找不到管理器时提示手动重启。
+
+Docker 官方的 `registry-mirrors` 只对 Docker Hub 生效。其他 Registry 需要显式使用缓存节点地址，或由 containerd/Podman 等运行时的 registry 配置完成。此命令不会写入 Docker daemon 不支持的通用 `registries` 字段。
+
+## 缓存条目管理
+
+可以使用 CLI 查看当前节点最近访问的 blob。默认连接本机管理台：
+
+```sh
+image-cache cache list
+image-cache cache list --endpoint http://127.0.0.1:5000 --limit 50
+```
+
+需要释放本地磁盘空间时，可以先从列表复制完整的 `sha256:` digest，再使用管理员令牌删除指定条目：
+
+```sh
+export IMAGE_CACHE_ADMIN_TOKEN='strong-random-token'
+image-cache cache delete sha256:<digest>
+```
+
+删除操作要求服务端同时启用 `enable_admin_operations`，只删除本节点的本地缓存。删除后再次请求镜像时，服务会从 peer 或上游重新获取缺失的 blob。这个 CLI 切片推进了 issue #7 的本地管理部分，跨节点转移和自动再平衡仍未实现。
 
 ## 健康检查
 

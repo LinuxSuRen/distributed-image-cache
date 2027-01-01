@@ -36,11 +36,15 @@ sudo image-cache docker configure --daemon-config /etc/docker/daemon.json
 sudo systemctl restart docker.service
 ```
 
-Linux + systemd 环境可以让子命令在修改后重启 Docker：
+可以让子命令在修改后使用平台原生方式重启 Docker：
 
 ```sh
 sudo image-cache docker configure --restart
 ```
+
+Linux 优先使用 `systemctl try-restart docker.service`。macOS 和 Windows 使用 `docker desktop restart`，适用于 Docker Desktop。没有可用的原生管理器时，命令会提示手动重启，不会假设当前系统是 Linux。
+
+Docker 官方的 `registry-mirrors` 只用于 Docker Hub。对于其他 Registry，请在镜像引用中使用缓存节点的 Registry 地址，或使用目标运行时自己的 registry 配置机制。CLI 不会写入 Docker daemon 不认识的通用 `registries` 字段。
 
 普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 只负责安装文件和 systemd 单元，配置动作也委托给同一个 CLI 子命令。
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 )
 
 const DefaultConfigPath = "/etc/docker/daemon.json"
@@ -135,13 +136,14 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// Restart asks systemd to reload Docker after a configuration change.
+// Restart uses the platform's native Docker manager. Linux prefers systemd,
+// while macOS and Windows use Docker Desktop's CLI plugin.
 func Restart() error {
-	systemctl, err := exec.LookPath("systemctl")
+	plan, err := restartPlan(runtime.GOOS, exec.LookPath)
 	if err != nil {
-		return errors.New("systemctl was not found, restart Docker daemon manually")
+		return err
 	}
-	command := exec.Command(systemctl, "try-restart", "docker.service")
+	command := exec.Command(plan.binary, plan.args...)
 	if output, err := command.CombinedOutput(); err != nil {
 		message := string(bytes.TrimSpace(output))
 		if message == "" {
@@ -150,4 +152,30 @@ func Restart() error {
 		return fmt.Errorf("restart Docker daemon: %s", message)
 	}
 	return nil
+}
+
+type restartCommand struct {
+	binary string
+	args   []string
+}
+
+func restartPlan(goos string, lookPath func(string) (string, error)) (restartCommand, error) {
+	if goos == "darwin" || goos == "windows" {
+		return desktopRestartPlan(lookPath)
+	}
+	if goos == "linux" {
+		if systemctl, err := lookPath("systemctl"); err == nil {
+			return restartCommand{binary: systemctl, args: []string{"try-restart", "docker.service"}}, nil
+		}
+		return desktopRestartPlan(lookPath)
+	}
+	return desktopRestartPlan(lookPath)
+}
+
+func desktopRestartPlan(lookPath func(string) (string, error)) (restartCommand, error) {
+	docker, err := lookPath("docker")
+	if err != nil {
+		return restartCommand{}, errors.New("Docker Desktop CLI was not found; restart Docker manually for this operating system")
+	}
+	return restartCommand{binary: docker, args: []string{"desktop", "restart"}}, nil
 }

@@ -1,8 +1,8 @@
 # 路线图与差距分析
 
-## v0.0.12 当前基线
+## v0.0.13 当前基线
 
-v0.0.12 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片，修复了管理台并行请求互相取消的问题，并新增 CLI 运维入口。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。`image-cache docker configure` 负责幂等写入 Docker mirror 配置。issue #9 的默认启动路径已覆盖，issue #7 仍在路线图中。
+v0.0.13 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片，修复了管理台并行请求互相取消的问题，并新增跨平台 CLI 运维入口。每个上游 Registry 和 repository 都会记录 peer blob 请求结果，成功 peer 会被优先选择，连续失败的 peer 会临时熔断。`image-cache docker configure` 负责幂等写入 Docker Hub mirror 配置，`image-cache cache list/delete` 覆盖本地缓存管理。issue #9 的默认启动路径已覆盖，issue #7 的跨节点转移仍在路线图中。
 
 
 已经具备四阶段的最小可运行骨架：
@@ -12,7 +12,7 @@ v0.0.12 为 GitHub issue #8 完成了 peer provider 的第一个可运维切片�
 | Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token | 还没有 push-through、签名策略和完整 Registry 兼容矩阵 |
 | 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口、HTTP Range、固定大小的并发 Range 分块下载，以及按上游 Registry/repository 的 peer 健康评分和临时熔断，仍缺少 provider 插件注册机制、持久化健康历史和跨节点 Registry 探测 |
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播，重启幂等恢复 | 还没有成员认证、网络分区策略和状态重建工具 |
-| 管理台 | 内置只读概览、缓存容量、Leader 状态 | 还没有节点操作、缓存清理、配置编辑、任务和审计页面 |
+| 管理台 | 内置只读概览、缓存容量、Leader 状态、缓存条目 CLI 查询和受保护删除 | 还没有节点操作、跨节点缓存转移、配置编辑、任务和审计页面 |
 | 运维 | systemd、健康检查、GC、CLI Docker 配置、Pi 2B 构建 | 还没有签名升级、回滚、备份恢复和安装前检查 |
 | 观测 | 基础 metrics、日志 | 已增加 blob 命中率、命中/未命中计数和 Raft 状态指标，仍缺少结构化日志、告警和追踪 |
 
@@ -43,9 +43,11 @@ issue #8 的当前切片只在本节点进程内维护 peer 选择状态。它�
 ### M3 管理台和控制面
 
 - 节点列表、peer 健康、缓存命中率（已支持节点列表和 peer 探测）
-- 缓存条目浏览和受保护的清理操作
+- 缓存条目浏览和受保护的清理操作（管理台 API 与 `image-cache cache list/delete` CLI 已支持）
 - Leader 转移、节点排空和加入审批
 - 配置导出、审计日志和问题诊断包
+
+issue #7 的当前切片只提供本节点缓存的查询和受保护删除。跨节点转移、空闲镜像识别和自动再平衡仍需要后续设计。
 
 验收标准是常见运维操作可以在管理台完成，并且所有危险操作都有权限和审计记录。
 

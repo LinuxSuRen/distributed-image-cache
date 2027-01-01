@@ -31,6 +31,15 @@ Docker daemon 指向本机代理。推荐使用二进制子命令，它会保留
 sudo image-cache docker configure --restart
 ```
 
+查看和清理本地缓存条目：
+
+```sh
+image-cache cache list --limit 20
+IMAGE_CACHE_ADMIN_TOKEN='strong-random-token' image-cache cache delete sha256:<digest>
+```
+
+删除需要服务端启用管理员操作。完整的运维说明见 [部署与自动运维](docs/operations.md)。
+
 打开管理界面：
 
 ```text
@@ -55,7 +64,7 @@ Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide
 ./image-cache version
 ```
 
-当前版本基线是 `v0.0.12`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
+当前版本基线是 `v0.0.13`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
 
 ## 设计文档
 

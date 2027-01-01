@@ -8,9 +8,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -56,6 +58,12 @@ func main() {
 				os.Exit(2)
 			}
 			return
+		case "cache":
+			if err := runCacheCommand(os.Args[2:], os.Stdout, http.DefaultClient); err != nil {
+				log.Print(err)
+				os.Exit(2)
+			}
+			return
 		}
 	}
 	versionFlag := flag.Bool("version", false, "print version")
@@ -92,7 +100,7 @@ func configureDockerMirror(args []string) error {
 	path := flags.String("daemon-config", dockerdaemon.DefaultConfigPath, "Docker daemon JSON path")
 	flags.StringVar(path, "config", dockerdaemon.DefaultConfigPath, "alias for --daemon-config")
 	mirror := flags.String("mirror", dockerdaemon.DefaultMirror, "registry mirror URL")
-	restart := flags.Bool("restart", false, "restart Docker with systemd after updating the configuration")
+	restart := flags.Bool("restart", false, "restart Docker using the platform-native manager after updating the configuration")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -118,6 +126,152 @@ func configureDockerMirror(args []string) error {
 		fmt.Println("Docker daemon restarted")
 	}
 	return nil
+}
+
+type cacheCLIResponse struct {
+	Data  cacheCLIData      `json:"data"`
+	Error cacheCLIErrorBody `json:"error"`
+}
+
+type cacheCLIData struct {
+	Items []cacheBlobResponse `json:"items"`
+	Count int                 `json:"count"`
+}
+
+type cacheCLIErrorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type cacheCLI struct {
+	Endpoint   string
+	AdminToken string
+	Output     io.Writer
+	Client     *http.Client
+}
+
+func runCacheCommand(args []string, output io.Writer, client *http.Client) error {
+	if len(args) == 0 {
+		return errors.New("usage: image-cache cache <list|delete> [flags]")
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	cli := cacheCLI{Endpoint: "http://127.0.0.1:5000", AdminToken: os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"), Output: output, Client: client}
+	switch args[0] {
+	case "list":
+		return cli.list(args[1:])
+	case "delete":
+		return cli.delete(args[1:])
+	default:
+		return fmt.Errorf("unknown cache subcommand %q, use list or delete", args[0])
+	}
+}
+
+func (c cacheCLI) list(args []string) error {
+	flags := flag.NewFlagSet("image-cache cache list", flag.ContinueOnError)
+	flags.SetOutput(c.Output)
+	endpoint := flags.String("endpoint", c.Endpoint, "cache service URL")
+	limit := flags.Int("limit", 20, "maximum number of cached blobs to show")
+	jsonOutput := flags.Bool("json", false, "print JSON data")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return fmt.Errorf("invalid cache list options: %w", err)
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if *limit < 1 || *limit > 200 {
+		return errors.New("cache list limit must be between 1 and 200")
+	}
+	response, err := c.request(http.MethodGet, strings.TrimRight(*endpoint, "/")+"/api/cache/blobs?limit="+strconv.Itoa(*limit), "")
+	if err != nil {
+		return fmt.Errorf("cache list failed: %w", err)
+	}
+	if *jsonOutput {
+		return json.NewEncoder(c.Output).Encode(response.Data)
+	}
+	fmt.Fprintln(c.Output, "DIGEST\tSIZE\tLAST ACCESSED")
+	for _, item := range response.Data.Items {
+		accessed := "-"
+		if item.Accessed > 0 {
+			accessed = time.Unix(0, item.Accessed).UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(c.Output, "%s\t%d\t%s\n", item.Digest, item.Size, accessed)
+	}
+	if len(response.Data.Items) == 0 {
+		fmt.Fprintln(c.Output, "No cached blobs.")
+	}
+	return nil
+}
+
+func (c cacheCLI) delete(args []string) error {
+	flags := flag.NewFlagSet("image-cache cache delete", flag.ContinueOnError)
+	flags.SetOutput(c.Output)
+	endpoint := flags.String("endpoint", c.Endpoint, "cache service URL")
+	token := flags.String("admin-token", c.AdminToken, "administrator token, defaults to IMAGE_CACHE_ADMIN_TOKEN")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return fmt.Errorf("invalid cache delete options: %w", err)
+	}
+	if flags.NArg() != 1 {
+		return errors.New("usage: image-cache cache delete [--endpoint URL] [--admin-token TOKEN] sha256:<digest>")
+	}
+	digest := flags.Arg(0)
+	if !isSHA256Digest(digest) {
+		return errors.New("cache delete requires a sha256 digest")
+	}
+	if *token == "" {
+		return errors.New("cache delete requires an administrator token")
+	}
+	if _, err := c.request(http.MethodDelete, strings.TrimRight(*endpoint, "/")+"/api/cache/blobs/"+url.PathEscape(digest), *token); err != nil {
+		return fmt.Errorf("cache delete failed: %w", err)
+	}
+	fmt.Fprintf(c.Output, "Deleted cached blob %s.\n", digest)
+	return nil
+}
+
+func isSHA256Digest(value string) bool {
+	if !strings.HasPrefix(value, "sha256:") || len(value) != len("sha256:")+64 {
+		return false
+	}
+	for _, character := range value[len("sha256:"):] {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c cacheCLI) request(method, endpoint, token string) (cacheCLIResponse, error) {
+	request, err := http.NewRequest(method, endpoint, nil)
+	if err != nil {
+		return cacheCLIResponse{}, errors.New("unable to contact the cache service")
+	}
+	request.Header.Set("Accept", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := c.Client.Do(request)
+	if err != nil {
+		return cacheCLIResponse{}, errors.New("unable to contact the cache service")
+	}
+	defer response.Body.Close()
+	var payload cacheCLIResponse
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil && response.StatusCode != http.StatusNoContent {
+		return cacheCLIResponse{}, errors.New("the cache service returned an invalid response")
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		if payload.Error.Message != "" {
+			return cacheCLIResponse{}, errors.New(payload.Error.Message)
+		}
+		return cacheCLIResponse{}, errors.New("the cache service rejected the request")
+	}
+	return payload, nil
 }
 
 func run(cfg config.Config) error {

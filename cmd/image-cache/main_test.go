@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -89,5 +92,91 @@ func TestNodesAPIWorksInStandaloneMode(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/nodes", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "node-a") {
 		t.Fatalf("unexpected nodes response %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestCacheCLIListsBlobs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/cache/blobs" || r.URL.Query().Get("limit") != "5" {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"items":[{"digest":"sha256:abc","size":12,"accessed":1704067200000000000}],"count":1}}`)
+	}))
+	defer server.Close()
+
+	var output strings.Builder
+	err := runCacheCommand([]string{"list", "--endpoint", server.URL, "--limit", "5"}, &output, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "sha256:abc\t12\t2024-01-01T00:00:00Z") {
+		t.Fatalf("unexpected list output %q", output.String())
+	}
+}
+
+func TestCacheCLIDeletesBlobWithToken(t *testing.T) {
+	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/api/cache/blobs/"+digest {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Fatalf("missing administrator token")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	var output strings.Builder
+	err := runCacheCommand([]string{"delete", "--endpoint", server.URL, "--admin-token", "secret", digest}, &output, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "Deleted cached blob "+digest) {
+		t.Fatalf("unexpected delete output %q", output.String())
+	}
+}
+
+func TestCacheCLIRejectsDeleteWithoutToken(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("b", 64)
+	err := runCacheCommand([]string{"delete", digest}, io.Discard, http.DefaultClient)
+	if err == nil || !strings.Contains(err.Error(), "administrator token") {
+		t.Fatalf("expected token error, got %v", err)
+	}
+}
+
+func TestCacheCLIRejectsNonCanonicalDigest(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("A", 64)
+	err := runCacheCommand([]string{"delete", "--admin-token", "secret", digest}, io.Discard, http.DefaultClient)
+	if err == nil || !strings.Contains(err.Error(), "sha256 digest") {
+		t.Fatalf("expected digest error, got %v", err)
+	}
+}
+
+func TestCacheCLIHelpIsSuccessful(t *testing.T) {
+	var output strings.Builder
+	if err := runCacheCommand([]string{"list", "--help"}, &output, http.DefaultClient); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "-endpoint") {
+		t.Fatalf("help output missing endpoint flag: %q", output.String())
+	}
+}
+
+func TestCacheCLIConvertsServiceErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":{"code":"admin_required","message":"管理操作需要管理员令牌"}}`)
+	}))
+	defer server.Close()
+
+	digest := "sha256:" + strings.Repeat("c", 64)
+	err := runCacheCommand([]string{"delete", "--endpoint", server.URL, "--admin-token", "secret", digest}, io.Discard, server.Client())
+	if err == nil || !strings.Contains(err.Error(), "管理操作需要管理员令牌") {
+		t.Fatalf("unexpected service error: %v", err)
+	}
+	if strings.Contains(fmt.Sprint(err), "admin_required") || strings.Contains(fmt.Sprint(err), server.URL) || strings.Contains(fmt.Sprint(err), url.PathEscape(digest)) {
+		t.Fatalf("service error leaked implementation details: %v", err)
 	}
 }
