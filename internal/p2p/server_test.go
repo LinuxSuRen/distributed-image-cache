@@ -40,3 +40,37 @@ func TestServerSupportsHTTPRangeRequests(t *testing.T) {
 		t.Fatalf("status=%d body=%q", response.StatusCode, body)
 	}
 }
+
+func TestServerCanRequireClusterToken(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	if err := blobs.Put(context.Background(), digest, strings.NewReader("hello")); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewServer(blobs, "secret"))
+	defer server.Close()
+	response, err := http.Get(server.URL + "/cache/v1/blobs/" + digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthorized status=%d", response.StatusCode)
+	}
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/cache/v1/blobs/"+digest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	response, err = http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("authorized status=%d", response.StatusCode)
+	}
+}

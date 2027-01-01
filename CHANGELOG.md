@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.4
+
+安全边界增强版本，包含以下能力：
+
+- peer blob 接口支持 cluster token
+- 节点自动加入接口支持 cluster token
+- Registry、管理台和 peer 服务支持可选 HTTPS
+- 文档增加安全上线清单
+
+
 ## v0.0.3
 
 数据层扩展版本，包含以下能力：

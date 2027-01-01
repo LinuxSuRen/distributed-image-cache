@@ -44,3 +44,16 @@ export IMAGE_CACHE_ADMIN_TOKEN='strong-random-token'
 ```
 
 管理 API 使用 `Authorization: Bearer <token>` 或 `X-Admin-Token`。令牌不会写入日志，也不会由前端自动保存。
+
+## 节点访问保护和 HTTPS
+
+设置 `cluster_token` 或环境变量 `IMAGE_CACHE_CLUSTER_TOKEN` 后，peer blob 接口和节点自动加入接口要求 Bearer token。管理操作仍使用独立的 `admin_token`。
+
+如果配置 `tls_cert` 和 `tls_key`，Registry、管理台和 peer HTTP 服务都会启用 HTTPS：
+
+```yaml
+tls_cert: "/etc/image-cache/tls/server.crt"
+tls_key: "/etc/image-cache/tls/server.key"
+```
+
+当前 Raft TCP transport 仍需要在可信局域网或受防火墙保护的网络中运行，Raft mTLS 是后续安全里程碑。

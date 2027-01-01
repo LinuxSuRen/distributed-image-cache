@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"io"
 	"net/http"
@@ -12,14 +13,27 @@ import (
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
 
-type Server struct{ blobs store.BlobStore }
+type Server struct {
+	blobs store.BlobStore
+	token string
+}
 
-func NewServer(blobs store.BlobStore) *Server { return &Server{blobs: blobs} }
+func NewServer(blobs store.BlobStore, tokens ...string) *Server {
+	token := ""
+	if len(tokens) > 0 {
+		token = tokens[0]
+	}
+	return &Server{blobs: blobs, token: token}
+}
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const prefix = "/cache/v1/blobs/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		http.NotFound(w, r)
+		return
+	}
+	if s.token != "" && !authorized(r, s.token) {
+		http.Error(w, "peer authorization required", http.StatusUnauthorized)
 		return
 	}
 	digest := strings.TrimPrefix(r.URL.Path, prefix)
@@ -48,4 +62,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) Has(ctx context.Context, digest string) bool {
 	ok, err := s.blobs.Has(ctx, digest)
 	return err == nil && ok
+}
+
+func authorized(r *http.Request, expected string) bool {
+	provided := strings.TrimSpace(r.Header.Get("Authorization"))
+	if strings.HasPrefix(provided, "Bearer ") {
+		provided = strings.TrimSpace(strings.TrimPrefix(provided, "Bearer "))
+	}
+	if provided == "" {
+		provided = strings.TrimSpace(r.Header.Get("X-Cluster-Token"))
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }

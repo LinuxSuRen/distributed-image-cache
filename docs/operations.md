@@ -34,3 +34,11 @@ blob 是按 digest 原子提交的临时文件。下载中断时临时文件会�
 使用 `./deployments/build-pi2.sh` 生成 `linux/arm/v7` 产物。Pi 2B 建议使用 32 位 Raspberry Pi OS，并把缓存目录放在可靠的 USB SSD 或高耐久 microSD 卡。由于 Pi 2B 只有有限的 CPU 和内存，systemd 单元会设置 `GOMAXPROCS=4` 和 `GOMEMLIMIT=512MiB`。
 
 Pi 2B 适合做局域网边缘缓存节点。镜像首次回源、多个节点同时下载和低速存储清理仍然会受设备性能影响。
+
+## 安全上线清单
+
+- 为管理操作设置 `IMAGE_CACHE_ADMIN_TOKEN`
+- 为节点间 peer 和自动 join 设置 `IMAGE_CACHE_CLUSTER_TOKEN`
+- 生产环境配置 `tls_cert` 和 `tls_key`
+- 仅开放 Docker mirror、peer 和 Raft 所需端口
+- 在可信局域网之外使用 VPN 或防火墙隔离 Raft 端口

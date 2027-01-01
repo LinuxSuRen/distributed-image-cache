@@ -41,6 +41,9 @@ type Config struct {
 	Peers             []string `yaml:"peers"`
 	AdminToken        string   `yaml:"admin_token"`
 	EnableAdminOps    bool     `yaml:"enable_admin_operations"`
+	ClusterToken      string   `yaml:"cluster_token"`
+	TLSCert           string   `yaml:"tls_cert"`
+	TLSKey            string   `yaml:"tls_key"`
 }
 
 func Load(path string) (Config, error) {
@@ -54,6 +57,9 @@ func Load(path string) (Config, error) {
 	}
 	if token := os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"); token != "" {
 		cfg.AdminToken = token
+	}
+	if token := os.Getenv("IMAGE_CACHE_CLUSTER_TOKEN"); token != "" {
+		cfg.ClusterToken = token
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -79,6 +85,8 @@ func (c Config) Validate() error {
 		return errors.New("max_cache_bytes must be positive")
 	case c.EnableAdminOps && c.AdminToken == "":
 		return errors.New("admin_token is required when enable_admin_operations is true")
+	case (c.TLSCert == "") != (c.TLSKey == ""):
+		return errors.New("tls_cert and tls_key must be configured together")
 	}
 	return nil
 }

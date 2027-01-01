@@ -13,9 +13,10 @@ import (
 type Source struct {
 	peers  []string
 	client *http.Client
+	token  string
 }
 
-func NewSource(peers []string) *Source {
+func NewSource(peers []string, tokens ...string) *Source {
 	normalized := make([]string, 0, len(peers))
 	for _, peer := range peers {
 		peer = strings.TrimRight(strings.TrimSpace(peer), "/")
@@ -23,7 +24,11 @@ func NewSource(peers []string) *Source {
 			normalized = append(normalized, peer)
 		}
 	}
-	return &Source{peers: normalized, client: &http.Client{Timeout: 10 * time.Minute}}
+	token := ""
+	if len(tokens) > 0 {
+		token = tokens[0]
+	}
+	return &Source{peers: normalized, client: &http.Client{Timeout: 10 * time.Minute}, token: token}
 }
 
 func (s *Source) FetchBlob(ctx context.Context, _ string, digest string) (io.ReadCloser, error) {
@@ -34,6 +39,9 @@ func (s *Source) FetchBlob(ctx context.Context, _ string, digest string) (io.Rea
 		if err != nil {
 			lastErr = err
 			continue
+		}
+		if s.token != "" {
+			req.Header.Set("Authorization", "Bearer "+s.token)
 		}
 		resp, err := s.client.Do(req)
 		if err != nil {

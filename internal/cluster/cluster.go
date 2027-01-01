@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ type Config struct {
 	BroadcastAddress  string
 	BroadcastInterval time.Duration
 	Bootstrap         bool
+	ClusterToken      string
 }
 
 type Node struct {
@@ -160,6 +162,10 @@ func (n *Node) Join(_ context.Context, id, address string) error {
 }
 
 func (n *Node) JoinHandler(w http.ResponseWriter, r *http.Request) {
+	if n.cfg.ClusterToken != "" && !authorizedRequest(r, n.cfg.ClusterToken) {
+		http.Error(w, "cluster authorization required", http.StatusUnauthorized)
+		return
+	}
 	if !n.IsLeader() {
 		http.Error(w, "not leader", http.StatusConflict)
 		return
@@ -198,6 +204,9 @@ func (n *Node) AutoJoin(ctx context.Context, endpoints []string) {
 				continue
 			}
 			req.Header.Set("Content-Type", "application/json")
+			if n.cfg.ClusterToken != "" {
+				req.Header.Set("Authorization", "Bearer "+n.cfg.ClusterToken)
+			}
 			response, err := client.Do(req)
 			if err == nil {
 				_ = response.Body.Close()
@@ -216,4 +225,15 @@ func (n *Node) AutoJoin(ctx context.Context, endpoints []string) {
 
 func (n *Node) Status() map[string]any {
 	return map[string]any{"node_id": n.cfg.NodeID, "cluster_id": n.cfg.ClusterID, "state": n.State(), "leader": n.Leader(), "observed_leader": n.ObservedLeader()}
+}
+
+func authorizedRequest(r *http.Request, expected string) bool {
+	provided := strings.TrimSpace(r.Header.Get("Authorization"))
+	if strings.HasPrefix(provided, "Bearer ") {
+		provided = strings.TrimSpace(strings.TrimPrefix(provided, "Bearer "))
+	}
+	if provided == "" {
+		provided = strings.TrimSpace(r.Header.Get("X-Cluster-Token"))
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }

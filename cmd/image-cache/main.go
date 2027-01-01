@@ -69,7 +69,7 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	peers := p2p.NewSource(cfg.Peers)
+	peers := p2p.NewSource(cfg.Peers, cfg.ClusterToken)
 	source := registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}
 	proxy, err := registry.NewProxy(blobs, upstream, source, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
 	if err != nil {
@@ -90,15 +90,15 @@ func run(cfg config.Config) error {
 	}
 
 	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg)}
-	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs)}
+	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs, cfg.ClusterToken)}
 	errorsCh := make(chan error, 2)
 	go func() {
 		log.Printf("registry proxy listening on %s", cfg.Listen)
-		errorsCh <- proxyServer.ListenAndServe()
+		errorsCh <- serveHTTP(proxyServer, cfg.TLSCert, cfg.TLSKey)
 	}()
 	go func() {
 		log.Printf("peer cache listening on %s", cfg.PeerListen)
-		errorsCh <- peerServer.ListenAndServe()
+		errorsCh <- serveHTTP(peerServer, cfg.TLSCert, cfg.TLSKey)
 	}()
 	go garbageCollector(ctx, blobs, cfg.MaxCacheBytes, cfg.GCInterval.Duration())
 	if clusterNode != nil {
@@ -127,7 +127,7 @@ func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	if dataDir == "" {
 		dataDir = cfg.StoragePath + "/raft"
 	}
-	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap})
+	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap, ClusterToken: cfg.ClusterToken})
 }
 
 func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config) http.Handler {
@@ -326,6 +326,13 @@ func collect(ctx context.Context, blobs *store.FileStore, maxBytes int64) error 
 		total -= entry.Size
 	}
 	return nil
+}
+
+func serveHTTP(server *http.Server, cert, key string) error {
+	if cert != "" && key != "" {
+		return server.ListenAndServeTLS(cert, key)
+	}
+	return server.ListenAndServe()
 }
 
 func writeJSON(w http.ResponseWriter, value any) {
