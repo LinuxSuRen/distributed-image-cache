@@ -22,7 +22,9 @@ peers:
   - "http://10.0.0.3:7947"
 ```
 
-`bootstrap` 只应该由第一个 Raft 节点使用。后续节点通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。
+`bootstrap` 用于空的 Raft 数据目录。程序会在第一次启动时初始化单节点集群，之后即使配置仍然保留 `bootstrap: true`，也会检测已有 Raft 状态并恢复集群，不会再次调用 bootstrap。后续节点设置 `bootstrap: false`，通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。
+
+如果启动时没有找到默认的 `configs/dev.yaml`，二进制会使用内置的单节点开发配置。该回退只适用于默认路径，显式传入的配置路径不存在时仍会报错。内置配置把数据放在当前目录的 `./data`，生产环境应显式指定配置文件。
 
 ## Raspberry Pi 2B 配置
 

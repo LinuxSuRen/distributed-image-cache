@@ -1,6 +1,7 @@
 package config
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+//go:embed default.yaml
+var embeddedDefault []byte
+
+const DefaultPath = "configs/dev.yaml"
 
 type Duration time.Duration
 
@@ -54,9 +60,35 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	return loadBytes(raw, path)
+}
+
+// LoadWithDefault preserves the repository config when it is available and
+// falls back to the embedded development profile when image-cache is started
+// from another working directory. An explicit non-default path still fails
+// loudly when it is missing.
+func LoadWithDefault(path string) (Config, error) {
+	if path == "" {
+		return LoadDefault()
+	}
+	cfg, err := Load(path)
+	if err == nil {
+		return cfg, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) || (path != DefaultPath && path != "./"+DefaultPath) {
+		return Config{}, err
+	}
+	return LoadDefault()
+}
+
+// LoadDefault loads the safe, single-node development profile embedded in the
+// binary. It keeps the first run independent of the current working directory.
+func LoadDefault() (Config, error) { return loadBytes(embeddedDefault, "embedded default config") }
+
+func loadBytes(raw []byte, source string) (Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return Config{}, fmt.Errorf("decode config: %w", err)
+		return Config{}, fmt.Errorf("decode config %s: %w", source, err)
 	}
 	if token := os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"); token != "" {
 		cfg.AdminToken = token

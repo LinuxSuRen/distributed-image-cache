@@ -1,0 +1,17 @@
+listen: "127.0.0.1:5000"
+peer_listen: "0.0.0.0:7947"
+upstream: "https://registry-1.docker.io"
+storage_path: "./data"
+cache_ttl: "10m"
+gc_interval: "30m"
+max_cache_bytes: 10737418240
+node_id: "dev-node"
+cluster_id: "dev-cluster"
+raft_bind: "127.0.0.1:7949"
+raft_advertise: "127.0.0.1:7949"
+control_peers: []
+raft_data_dir: "./data/raft"
+bootstrap: true
+broadcast_address: "255.255.255.255:7948"
+broadcast_interval: "3s"
+peers: []

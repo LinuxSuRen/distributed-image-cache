@@ -43,13 +43,13 @@ func main() {
 		return
 	}
 	versionFlag := flag.Bool("version", false, "print version")
-	configPath := flag.String("config", "configs/dev.yaml", "path to configuration")
+	configPath := flag.String("config", config.DefaultPath, "path to configuration (embedded default is used when this file is absent)")
 	flag.Parse()
 	if *versionFlag {
 		printVersion()
 		return
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.LoadWithDefault(*configPath)
 	if err != nil {
 		log.Fatal(err)
 	}

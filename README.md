@@ -11,9 +11,19 @@
 
 ## 快速启动
 
+在仓库目录中可以显式使用示例配置：
+
 ```sh
 go run ./cmd/image-cache --config configs/dev.yaml
 ```
+
+发布的二进制也支持直接启动。没有找到默认的 `configs/dev.yaml` 时，会使用内置的单节点开发配置，数据写入当前目录的 `./data`：
+
+```sh
+image-cache
+```
+
+生产环境请显式传入自己的配置文件。内置配置只绑定本机的 `127.0.0.1:5000`，适合首次验证。
 
 Docker daemon 指向本机代理：
 
@@ -45,7 +55,7 @@ Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide
 ./image-cache version
 ```
 
-当前版本基线是 `v0.0.9`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
+当前版本基线是 `v0.0.10`。距离最终生产形态的差距记录在 [路线图与差距分析](docs/roadmap.md)。
 
 ## 设计文档
 

@@ -21,3 +21,37 @@ func TestLoadDurationAndClusterFields(t *testing.T) {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 }
+
+func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
+	cfg, err := LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:5000" || cfg.Upstream != "https://registry-1.docker.io" || !cfg.Bootstrap {
+		t.Fatalf("unexpected embedded default: %#v", cfg)
+	}
+}
+
+func TestLoadWithDefaultFallsBackWhenStartedOutsideRepository(t *testing.T) {
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(workingDir)
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadWithDefault(DefaultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StoragePath != "./data" || cfg.RaftDataDir != "./data/raft" {
+		t.Fatalf("unexpected fallback config: %#v", cfg)
+	}
+}
+
+func TestLoadWithDefaultKeepsExplicitMissingPathAnError(t *testing.T) {
+	if _, err := LoadWithDefault("missing-config.yaml"); err == nil {
+		t.Fatal("expected an explicit missing configuration path to fail")
+	}
+}

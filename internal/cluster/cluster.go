@@ -92,6 +92,15 @@ func New(cfg Config) (*Node, error) {
 		_ = transport.Close()
 		return nil, fmt.Errorf("create raft snapshot store: %w", err)
 	}
+	// BootstrapCluster is only valid for an empty Raft data directory. The
+	// configuration commonly keeps bootstrap=true so a node can initialize a
+	// fresh directory, therefore detect persisted state before calling it. On a
+	// restart, NewRaft restores the existing configuration and starts normally.
+	hasExistingState, err := raft.HasExistingState(logStore, stableStore, snapshots)
+	if err != nil {
+		_ = transport.Close()
+		return nil, fmt.Errorf("inspect raft state: %w", err)
+	}
 	raftCfg := raft.DefaultConfig()
 	raftCfg.LocalID = raft.ServerID(cfg.NodeID)
 	raftCfg.LogOutput = io.Discard
@@ -101,9 +110,9 @@ func New(cfg Config) (*Node, error) {
 		return nil, fmt.Errorf("create raft: %w", err)
 	}
 	node := &Node{cfg: cfg, raft: r, transport: transport}
-	if cfg.Bootstrap {
+	if cfg.Bootstrap && !hasExistingState {
 		future := r.BootstrapCluster(raft.Configuration{Servers: []raft.Server{{ID: raft.ServerID(cfg.NodeID), Address: raft.ServerAddress(advertise)}}})
-		if err := future.Error(); err != nil && !strings.Contains(err.Error(), "already bootstrapped") {
+		if err := future.Error(); err != nil && !errors.Is(err, raft.ErrCantBootstrap) {
 			return nil, fmt.Errorf("bootstrap raft: %w", err)
 		}
 	}

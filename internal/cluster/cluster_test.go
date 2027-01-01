@@ -53,3 +53,41 @@ func TestLeaderBroadcastIsObserved(t *testing.T) {
 		t.Fatal("leader broadcast was not observed")
 	}
 }
+
+func TestSingleNodeRestartSkipsBootstrapOnExistingState(t *testing.T) {
+	root := t.TempDir()
+	cfg := Config{
+		NodeID:      "node-a",
+		ClusterID:   "cluster-a",
+		RaftBind:    "127.0.0.1:0",
+		RaftDataDir: root,
+		Bootstrap:   true,
+	}
+	first, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !first.IsLeader() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !first.IsLeader() {
+		t.Fatalf("first node did not become leader, state=%s", first.State())
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := New(cfg)
+	if err != nil {
+		t.Fatalf("restart with bootstrap=true should reuse persisted state: %v", err)
+	}
+	defer second.Close()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !second.IsLeader() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !second.IsLeader() {
+		t.Fatalf("restarted node did not become leader, state=%s", second.State())
+	}
+}

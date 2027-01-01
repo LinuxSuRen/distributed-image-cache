@@ -25,6 +25,10 @@ blob 是按 digest 原子提交的临时文件。下载中断时临时文件会�
 
 当前版本的 Leader 广播不承担共识，Raft 状态仍然是选举权威。P2P provider 目前是整 blob HTTP 传输，分块下载和 mTLS 将在后续迭代中补齐。
 
+## 重启和 Raft 数据恢复
+
+Raft 状态保存在 `raft_data_dir`，默认是 `storage_path/raft`。配置文件可以继续保留 `bootstrap: true`，程序会检测持久化状态，只在空数据目录上执行初始化。重启时如果仍看到 `bootstrap only works on new clusters`，请确认运行用户对 `raft_data_dir` 有读写权限，并检查是否有两个进程同时使用同一个数据目录。不要删除 Raft 数据目录来绕过错误，除非你已经决定重建集群并清空该节点状态。
+
 ## 内置管理界面
 
 浏览器访问 `http://<node>:5000/` 即可打开控制台。静态资源通过 Go `embed` 编译进二进制，不需要 Node.js、Nginx 或单独的前端进程。控制台每 5 秒读取 `/api/overview`。
