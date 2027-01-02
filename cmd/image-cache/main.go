@@ -390,15 +390,36 @@ func run(cfg config.Config) error {
 	}
 }
 
+// peerHealthRoute pairs one registry route's peer source with the identity
+// reported by /api/peers. Each route owns an independent p2p.Source, so the
+// same peer URL can appear once per route with route-specific statistics.
+type peerHealthRoute struct {
+	route    string
+	upstream string
+	source   *p2p.Source
+}
+
+func (r peerHealthRoute) Health(ctx context.Context) []p2p.PeerStatus {
+	if r.source == nil {
+		return []p2p.PeerStatus{}
+	}
+	statuses := r.source.Health(ctx)
+	for index := range statuses {
+		statuses[index].Route = r.route
+		statuses[index].Upstream = r.upstream
+	}
+	return statuses
+}
+
 type registryRuntime struct {
-	mu       sync.RWMutex
-	config   *config.Manager
-	resolver *registry.Resolver
-	peers    *p2p.Source
+	mu         sync.RWMutex
+	config     *config.Manager
+	resolver   *registry.Resolver
+	peerRoutes []peerHealthRoute
 }
 
 func newRegistryRuntime(cfg config.Config) (*registryRuntime, error) {
-	defaultRoute, routes, peers, err := buildRegistryRoutesWithCredentials(cfg)
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutesWithCredentials(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -406,26 +427,38 @@ func newRegistryRuntime(cfg config.Config) (*registryRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &registryRuntime{config: config.NewManager(cfg), resolver: resolver, peers: peers}, nil
+	return &registryRuntime{config: config.NewManager(cfg), resolver: resolver, peerRoutes: peerRoutes}, nil
 }
 
-func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry.Route, *p2p.Source, error) {
+func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry.Route, []peerHealthRoute, error) {
 	upstream, err := registry.NewClient(cfg.Upstream)
 	if err != nil {
 		return registry.Route{}, nil, nil, err
 	}
 	peers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, cfg.Upstream, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 	defaultRoute := registry.Route{Name: "default", Client: upstream, Source: registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}}
+	peerRoutes := []peerHealthRoute{{route: "default", upstream: cfg.Upstream, source: peers}}
 	routes := make(map[string]registry.Route, len(cfg.Upstreams))
-	for domain, endpoint := range cfg.Upstreams {
+	domains := make([]string, 0, len(cfg.Upstreams))
+	for domain := range cfg.Upstreams {
+		domains = append(domains, domain)
+	}
+	sort.Strings(domains)
+	for _, domain := range domains {
+		endpoint := cfg.Upstreams[domain]
 		client, err := registry.NewClient(endpoint)
 		if err != nil {
 			return registry.Route{}, nil, nil, fmt.Errorf("configure upstream for %s: %w", domain, err)
 		}
 		routePeers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, endpoint, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
+		peerRoutes = append(peerRoutes, peerHealthRoute{route: normalizeRouteAlias(domain), upstream: endpoint, source: routePeers})
 	}
-	return defaultRoute, routes, peers, nil
+	return defaultRoute, routes, peerRoutes, nil
+}
+
+func normalizeRouteAlias(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 }
 
 // buildRegistryRoutesWithCredentials wraps buildRegistryRoutes and attaches the
@@ -434,8 +467,8 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 // update fail before routes are served or a configuration is persisted. This is
 // kept separate from buildRegistryRoutes so routing construction stays
 // independent of credential handling.
-func buildRegistryRoutesWithCredentials(cfg config.Config) (registry.Route, map[string]registry.Route, *p2p.Source, error) {
-	defaultRoute, routes, peers, err := buildRegistryRoutes(cfg)
+func buildRegistryRoutesWithCredentials(cfg config.Config) (registry.Route, map[string]registry.Route, []peerHealthRoute, error) {
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutes(cfg)
 	if err != nil {
 		return registry.Route{}, nil, nil, err
 	}
@@ -451,7 +484,7 @@ func buildRegistryRoutesWithCredentials(cfg config.Config) (registry.Route, map[
 			route.Client.SetCredentials(credential.Username, credential.Password)
 		}
 	}
-	return defaultRoute, routes, peers, nil
+	return defaultRoute, routes, peerRoutes, nil
 }
 
 // routingConfigError carries the stable API response for a failed runtime
@@ -482,12 +515,42 @@ func (r *registryRuntime) Current() config.Config { return r.config.Current() }
 
 func (r *registryRuntime) Health(ctx context.Context) []p2p.PeerStatus {
 	r.mu.RLock()
-	peers := r.peers
+	routes := append([]peerHealthRoute(nil), r.peerRoutes...)
 	r.mu.RUnlock()
-	if peers == nil {
+	if len(routes) == 0 {
 		return []p2p.PeerStatus{}
 	}
-	return peers.Health(ctx)
+	results := make([][]p2p.PeerStatus, len(routes))
+	var waitGroup sync.WaitGroup
+	for index, route := range routes {
+		waitGroup.Add(1)
+		go func(index int, route peerHealthRoute) {
+			defer waitGroup.Done()
+			results[index] = route.Health(ctx)
+		}(index, route)
+	}
+	waitGroup.Wait()
+	statuses := make([]p2p.PeerStatus, 0)
+	for _, result := range results {
+		statuses = append(statuses, result...)
+	}
+	sort.SliceStable(statuses, func(i, j int) bool {
+		left, right := statuses[i], statuses[j]
+		if left.Route != right.Route {
+			if left.Route == "default" {
+				return true
+			}
+			if right.Route == "default" {
+				return false
+			}
+			return left.Route < right.Route
+		}
+		if left.URL != right.URL {
+			return left.URL < right.URL
+		}
+		return left.Upstream < right.Upstream
+	})
+	return statuses
 }
 
 func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]string) (config.Config, error) {
@@ -497,7 +560,7 @@ func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]st
 	if err := next.Validate(); err != nil {
 		return config.Config{}, invalidRoutingConfig(err)
 	}
-	defaultRoute, routes, peers, err := buildRegistryRoutesWithCredentials(next)
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutesWithCredentials(next)
 	if err != nil {
 		return config.Config{}, invalidRoutingConfig(err)
 	}
@@ -524,7 +587,7 @@ func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]st
 		}
 	}
 	r.mu.Lock()
-	r.peers = peers
+	r.peerRoutes = peerRoutes
 	r.mu.Unlock()
 	r.config.Replace(next)
 	return next, nil
