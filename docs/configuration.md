@@ -38,6 +38,8 @@ peer_timeout: "5s"
 
 如果启动时没有找到默认的 `configs/dev.yaml`，二进制会使用内置的单节点开发配置。该回退只适用于默认路径，显式传入的配置路径不存在时仍会报错。内置配置把数据放在当前目录的 `./data`，生产环境应显式指定配置文件。
 
+在 systemd 安装方式下，`deployments/install.sh` 会读取 `storage_path` 和 `raft_data_dir` 并生成可写路径 drop-in。修改这两个值后需要重新运行安装脚本，仅修改 YAML 不会放开 `ProtectSystem=strict` 的只读沙箱。详见 [部署与自动运维](operations.md#systemd-安装与可写路径)。
+
 ## 容器配置
 
 容器镜像使用仓库中的 `configs/container.yaml`：`listen: "0.0.0.0:5000"`、`peer_listen: "0.0.0.0:7947"`，`storage_path` 和 `raft_data_dir` 分别指向 `/var/lib/image-cache` 与 `/var/lib/image-cache/raft`，配合镜像声明的 `/var/lib/image-cache` 卷持久化。默认配置是单节点模式，`raft_bind` 与 `raft_advertise` 保持 `127.0.0.1:7949`。多节点部署需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 改成其他节点可访问的地址。该配置只影响容器镜像启动，不改变二进制默认使用的 `configs/dev.yaml` 或内置单节点开发配置。

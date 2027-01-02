@@ -428,6 +428,30 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 	return defaultRoute, routes, peers, nil
 }
 
+// routingConfigError carries the stable API response for a failed runtime
+// configuration update while keeping the detailed cause for logs.
+type routingConfigError struct {
+	status  int
+	code    string
+	message string
+	cause   error
+}
+
+func (e *routingConfigError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.message
+}
+
+func (e *routingConfigError) Unwrap() error { return e.cause }
+
+// invalidRoutingConfig keeps user-correctable routing errors distinct from
+// persistence failures so only a stable code and a readable hint reach the UI.
+func invalidRoutingConfig(err error) error {
+	return &routingConfigError{status: http.StatusBadRequest, code: "invalid_config", message: "配置内容无效，请检查后重试", cause: err}
+}
+
 func (r *registryRuntime) Current() config.Config { return r.config.Current() }
 
 func (r *registryRuntime) Health(ctx context.Context) []p2p.PeerStatus {
@@ -445,17 +469,33 @@ func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]st
 	next.Upstream = strings.TrimSpace(upstream)
 	next.Upstreams = config.CloneStringMap(upstreams)
 	if err := next.Validate(); err != nil {
-		return config.Config{}, err
+		return config.Config{}, invalidRoutingConfig(err)
 	}
 	defaultRoute, routes, peers, err := buildRegistryRoutes(next)
 	if err != nil {
-		return config.Config{}, err
+		return config.Config{}, invalidRoutingConfig(err)
+	}
+	// The resolver normalizes route aliases more strictly than YAML loading.
+	// Check it before persisting so a rejected alias cannot leave a saved
+	// configuration behind that the running process refuses to apply.
+	if _, err := registry.NewResolver(defaultRoute, routes); err != nil {
+		return config.Config{}, invalidRoutingConfig(err)
 	}
 	if err := config.Save(next.ConfigPath, next); err != nil {
-		return config.Config{}, err
+		return config.Config{}, &routingConfigError{
+			status:  http.StatusInternalServerError,
+			code:    "config_save_failed",
+			message: "配置保存失败，请稍后重试；若持续失败，请联系管理员检查服务的配置写入权限",
+			cause:   err,
+		}
 	}
 	if err := r.resolver.Replace(defaultRoute, routes); err != nil {
-		return config.Config{}, err
+		return config.Config{}, &routingConfigError{
+			status:  http.StatusInternalServerError,
+			code:    "config_apply_failed",
+			message: "配置已保存，但未能立即生效，请重启服务后重试",
+			cause:   err,
+		}
 	}
 	r.mu.Lock()
 	r.peers = peers
@@ -549,7 +589,14 @@ func routingConfigHandler(w http.ResponseWriter, r *http.Request, runtime *regis
 	}
 	updated, err := runtime.UpdateRouting(request.Upstream, request.Upstreams)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "config_update_failed", err.Error())
+		var updateErr *routingConfigError
+		if errors.As(err, &updateErr) {
+			log.Printf("update routing config failed: code=%s: %v", updateErr.code, updateErr.cause)
+			writeAPIError(w, updateErr.status, updateErr.code, updateErr.message)
+			return
+		}
+		log.Printf("update routing config failed: %v", err)
+		writeAPIError(w, http.StatusInternalServerError, "config_update_failed", "配置更新失败，请稍后重试或联系管理员")
 		return
 	}
 	writeAPIData(w, map[string]any{"upstream": updated.Upstream, "upstreams": updated.Upstreams, "admin_operations_enabled": updated.EnableAdminOps})

@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -578,6 +580,128 @@ func TestOverviewAndMetricsIncludeManifestCache(t *testing.T) {
 		if !strings.Contains(metrics, line) {
 			t.Fatalf("metrics missing %q:\n%s", line, metrics)
 		}
+	}
+}
+
+func TestRoutingConfigSaveFailureReturnsStableErrorAndLogsDetail(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := t.TempDir() + "/blocker"
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Listen: "127.0.0.1:5000", PeerListen: "127.0.0.1:7947", Upstream: "https://registry.example", Upstreams: map[string]string{},
+		StoragePath: t.TempDir(), CacheTTL: config.Duration(time.Minute), GCInterval: config.Duration(time.Minute), MaxCacheBytes: 1024,
+		AdminToken: "secret", EnableAdminOps: true, ConfigPath: blocker + "/config.yaml",
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
+
+	var logs strings.Builder
+	originalOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(originalOutput) })
+
+	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://new.example","upstreams":{}}`))
+	request.Header.Set("Authorization", "Bearer secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("unexpected save failure status %d: %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Error.Code != "config_save_failed" {
+		t.Fatalf("error code=%q, response=%s", payload.Error.Code, response.Body.String())
+	}
+	if payload.Error.Message == "" {
+		t.Fatal("save failure must include a user-facing message")
+	}
+	for _, leaked := range []string{blocker, "blocker", "config.yaml", "mkdir", "not a directory", "create config directory"} {
+		if strings.Contains(response.Body.String(), leaked) {
+			t.Fatalf("response leaked %q: %s", leaked, response.Body.String())
+		}
+	}
+	if !strings.Contains(logs.String(), blocker) {
+		t.Fatalf("log should retain the internal path for operators: %q", logs.String())
+	}
+	if runtime.Current().Upstream != "https://registry.example" {
+		t.Fatalf("failed save must not update runtime config: %#v", runtime.Current())
+	}
+}
+
+func TestRoutingConfigValidationErrorsAreUserFacing(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := t.TempDir() + "/config.yaml"
+	cfg := config.Config{
+		Listen: "127.0.0.1:5000", PeerListen: "127.0.0.1:7947", Upstream: "https://registry.example", Upstreams: map[string]string{},
+		StoragePath: t.TempDir(), CacheTTL: config.Duration(time.Minute), GCInterval: config.Duration(time.Minute), MaxCacheBytes: 1024,
+		AdminToken: "secret", EnableAdminOps: true, ConfigPath: configPath,
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "invalid default upstream", body: `{"upstream":"registry.example","upstreams":{}}`},
+		{name: "invalid alias host", body: `{"upstream":"https://new.example","upstreams":{"bad/path":"https://ghcr.io"}}`},
+		{name: "invalid alias upstream", body: `{"upstream":"https://new.example","upstreams":{"ghcr-cache.example":"ftp://ghcr.io"}}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer secret")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("unexpected validation status %d: %s", response.Code, response.Body.String())
+			}
+			var payload struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.Error.Code != "invalid_config" {
+				t.Fatalf("error code=%q, response=%s", payload.Error.Code, response.Body.String())
+			}
+			if payload.Error.Message != "配置内容无效，请检查后重试" {
+				t.Fatalf("unexpected user-facing message %q", payload.Error.Message)
+			}
+			if strings.Contains(response.Body.String(), "must be") || strings.Contains(response.Body.String(), "upstreams[") {
+				t.Fatalf("response leaked developer detail: %s", response.Body.String())
+			}
+			if _, err := os.Stat(configPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("invalid update must not persist config, stat error=%v", err)
+			}
+			if runtime.Current().Upstream != "https://registry.example" {
+				t.Fatalf("invalid update changed runtime config: %#v", runtime.Current())
+			}
+		})
 	}
 }
 

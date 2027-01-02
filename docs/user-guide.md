@@ -100,7 +100,7 @@ upstreams:
 
 把 `ghcr-cache.example` 和 `quay-cache.example` 解析到缓存节点后，使用 `ghcr-cache.example/org/image:tag` 或 `quay-cache.example/org/image:tag` 拉取。反向代理也可以传递 `X-Registry-Host` 来选择已配置的映射。未匹配的 Host 使用默认 `upstream`，服务不会根据请求动态访问未配置的域名。
 
-普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 只负责安装文件和 systemd 单元，配置动作也委托给同一个 CLI 子命令。
+普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 负责安装文件、创建运行目录并生成 systemd 可写路径 drop-in，Docker daemon 配置动作也委托给同一个 CLI 子命令。
 
 ## 3. 打开管理台
 
@@ -113,6 +113,8 @@ http://<cache-node>:5000/
 管理台会显示节点状态、缓存大小、blob 数量、Leader 和上游 Registry。它每 5 秒刷新一次，不需要额外的前端服务。
 
 管理台的“运行配置”区域可以编辑默认上游和域名映射。服务端需要在配置中启用 `enable_admin_operations: true` 并设置 `admin_token`，保存时在页面输入令牌。配置会原子写入当前配置文件并立即更新 Registry 路由，令牌只在当前页面内存中使用。
+
+通过 `deployments/install.sh` 安装的 systemd 实例会为配置目录配置受控写权限，因此管理台可以直接保存配置。如果是手工部署 systemd 单元，需要按 [部署与自动运维](operations.md#systemd-安装与可写路径) 为配置目录授予 `image-cache` 组写权限，并把配置目录加入 `ReadWritePaths`。保存失败时页面只显示可读提示和错误码，详细原因写服务日志。
 
 ## 4. 多节点部署
 
@@ -138,6 +140,8 @@ peers:
 ```
 
 复制 `bin/image-cache-linux-armv7` 到 32 位 Raspberry Pi OS。建议把 `storage_path` 放在 USB SSD 或高耐久 microSD 卡，并使用 `configs/raspberry-pi-2b.yaml` 作为起点。
+
+修改 `storage_path` 或 `raft_data_dir` 后，需要重新运行 `sudo ./deployments/install.sh`，让 systemd 的 `ReadWritePaths` 和目录属主同步更新；只修改 YAML 不会放开 `ProtectSystem=strict` 的只读沙箱。建议使用绝对路径，并选择独立目录，不要指向 `/etc`、`/var` 等共享系统目录。详细说明和手工验证步骤见 [部署与自动运维](operations.md#systemd-安装与可写路径)。
 
 Pi 2B 适合做边缘缓存节点。首次回源和大量并发拉取会受其 CPU、内存和存储性能影响。
 

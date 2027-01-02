@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- systemd 安装脚本根据 `storage_path`、`raft_data_dir` 和配置目录生成 `ReadWritePaths` drop-in，并授予配置目录受控写权限
+- 管理台保存配置失败时只返回稳定错误码和可读提示，内部路径等细节写入服务日志
 - 修复容器镜像启动：内置容器配置监听 `0.0.0.0:5000`，缓存与 Raft 数据写入 `/var/lib/image-cache` 卷
 - CI 新增容器构建、宿主访问和卷数据冒烟测试
 - 修复修改默认上游或 `upstreams` 后 manifest 仍命中旧上游缓存的问题，manifest 缓存键现在包含上游 URL
