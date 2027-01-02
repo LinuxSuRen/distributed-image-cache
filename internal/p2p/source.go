@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -419,7 +420,8 @@ func (s *Source) fetchChunked(ctx context.Context, endpoint string, size int64) 
 	if err != nil {
 		return nil, err
 	}
-	cleanup := func() { _ = file.Close(); _ = os.Remove(file.Name()) }
+	reader := &temporaryBlobReader{file: file}
+	cleanup := func() { _ = reader.Close() }
 	if err := file.Truncate(size); err != nil {
 		cleanup()
 		return nil, err
@@ -512,7 +514,32 @@ func (s *Source) fetchChunked(ctx context.Context, endpoint string, size int64) 
 		cleanup()
 		return nil, err
 	}
-	return file, nil
+	return reader, nil
+}
+
+// temporaryBlobReader owns the temporary file used to assemble a chunked peer
+// download. Closing the reader removes that file, so finished and abandoned
+// transfers do not leave full-size blobs in the system temporary directory.
+type temporaryBlobReader struct {
+	file *os.File
+	once sync.Once
+	err  error
+}
+
+func (r *temporaryBlobReader) Read(buffer []byte) (int, error) {
+	return r.file.Read(buffer)
+}
+
+func (r *temporaryBlobReader) Close() error {
+	r.once.Do(func() {
+		closeErr := r.file.Close()
+		removeErr := os.Remove(r.file.Name())
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
+		}
+		r.err = errors.Join(closeErr, removeErr)
+	})
+	return r.err
 }
 
 func (s *Source) setToken(request *http.Request) {

@@ -154,6 +154,13 @@ func TestRoutingConfigAPIUpdatesRoutesWithAdminToken(t *testing.T) {
 	if response.Code != http.StatusOK || runtime.Current().Upstream != "https://new.example" {
 		t.Fatalf("unexpected config update %d %s %#v", response.Code, response.Body.String(), runtime.Current())
 	}
+	request = httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"http://plain.example","upstreams":{"ghcr-cache.example":"http://ghcr.io"}}`))
+	request.Header.Set("Authorization", "Bearer secret")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || runtime.Current().Upstream != "http://plain.example" {
+		t.Fatalf("http upstream should be accepted: status=%d response=%s", response.Code, response.Body.String())
+	}
 	request = httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://blocked.example"}`))
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -667,6 +674,7 @@ func TestRoutingConfigValidationErrorsAreUserFacing(t *testing.T) {
 		body string
 	}{
 		{name: "invalid default upstream", body: `{"upstream":"registry.example","upstreams":{}}`},
+		{name: "unsupported default upstream scheme", body: `{"upstream":"ftp://127.0.0.1:1","upstreams":{}}`},
 		{name: "invalid alias host", body: `{"upstream":"https://new.example","upstreams":{"bad/path":"https://ghcr.io"}}`},
 		{name: "invalid alias upstream", body: `{"upstream":"https://new.example","upstreams":{"ghcr-cache.example":"ftp://ghcr.io"}}`},
 	}
@@ -704,6 +712,46 @@ func TestRoutingConfigValidationErrorsAreUserFacing(t *testing.T) {
 				t.Fatalf("invalid update changed runtime config: %#v", runtime.Current())
 			}
 		})
+	}
+}
+
+func TestRoutingConfigRejectsUnsupportedDefaultUpstreamWithoutPersisting(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := t.TempDir() + "/config.yaml"
+	content := "listen: 127.0.0.1:5000\npeer_listen: 127.0.0.1:7947\nupstream: https://registry.example\nupstreams:\n  ghcr-cache.example: https://ghcr.io\nstorage_path: ./data\ncache_ttl: 5m\ngc_interval: 1h\nmax_cache_bytes: 1024\nenable_admin_operations: true\nadmin_token: secret\n"
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
+
+	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"ftp://127.0.0.1:1","upstreams":{}}`))
+	request.Header.Set("Authorization", "Bearer secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected status %d: %s", response.Code, response.Body.String())
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != content {
+		t.Fatalf("rejected update changed the config file:\n%s", raw)
+	}
+	current := runtime.Current()
+	if current.Upstream != "https://registry.example" || current.Upstreams["ghcr-cache.example"] != "https://ghcr.io" {
+		t.Fatalf("rejected update changed runtime config: %#v", current)
 	}
 }
 

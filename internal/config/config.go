@@ -242,6 +242,7 @@ func loadBytes(raw []byte, source string) (Config, error) {
 	if cfg.PeerTimeout.Duration() == 0 {
 		cfg.PeerTimeout = Duration(DefaultPeerTimeout)
 	}
+	cfg.Upstream = strings.TrimSpace(cfg.Upstream)
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -259,13 +260,16 @@ func (c Config) PeerTimeoutDuration() time.Duration {
 }
 
 func (c Config) Validate() error {
+	upstream := strings.TrimSpace(c.Upstream)
 	switch {
 	case c.Listen == "":
 		return errors.New("listen is required")
 	case c.PeerListen == "":
 		return errors.New("peer_listen is required")
-	case c.Upstream == "":
+	case upstream == "":
 		return errors.New("upstream is required")
+	case !validUpstreamURL(upstream):
+		return fmt.Errorf("upstream %q must be an http or https URL", upstream)
 	case c.StoragePath == "":
 		return errors.New("storage_path is required")
 	case c.CacheTTL.Duration() <= 0:
@@ -285,15 +289,25 @@ func (c Config) Validate() error {
 	case c.RaftTLSCert != "" && c.RaftTLSCA == "":
 		return errors.New("raft_tls_ca is required when raft tls is enabled")
 	}
-	for domain, upstream := range c.Upstreams {
+	for domain, endpoint := range c.Upstreams {
 		domain = strings.TrimSpace(domain)
 		if domain == "" || strings.Contains(domain, "/") || strings.ContainsAny(domain, "?#") || strings.Contains(domain, "://") {
 			return fmt.Errorf("upstreams domain %q must be a host name", domain)
 		}
-		parsed, err := url.Parse(strings.TrimSpace(upstream))
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		if !validUpstreamURL(endpoint) {
 			return fmt.Errorf("upstreams[%q] must be an http or https URL", domain)
 		}
 	}
 	return nil
+}
+
+// validUpstreamURL reports whether raw, ignoring surrounding whitespace, is an
+// absolute http or https URL with a host. The default upstream and the domain
+// upstreams share this check so both reject schemes that http.Client cannot use.
+func validUpstreamURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	return parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }

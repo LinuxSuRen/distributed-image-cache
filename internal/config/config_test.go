@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -36,6 +37,23 @@ func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
 	}
 	if cfg.PeerTimeout.Duration() != DefaultPeerTimeout {
 		t.Fatalf("peer timeout=%s, want %s", cfg.PeerTimeout.Duration(), DefaultPeerTimeout)
+	}
+}
+
+func TestRaspberryPiProfileUsesWildcardBindWithAdvertisedAddress(t *testing.T) {
+	cfg, err := Load("../../configs/raspberry-pi-2b.yaml")
+	if err != nil {
+		t.Fatalf("load raspberry pi profile: %v", err)
+	}
+	bindHost, _, err := net.SplitHostPort(cfg.RaftBind)
+	bindIP := net.ParseIP(bindHost)
+	if err != nil || bindIP == nil || !bindIP.IsUnspecified() {
+		t.Fatalf("raspberry pi raft_bind = %q, want a wildcard bind address", cfg.RaftBind)
+	}
+	advertiseHost, advertisePort, err := net.SplitHostPort(cfg.RaftAdvertise)
+	advertiseIP := net.ParseIP(advertiseHost)
+	if err != nil || advertiseHost == "" || advertisePort == "0" || advertiseIP == nil || advertiseIP.IsUnspecified() {
+		t.Fatalf("raspberry pi raft_advertise = %q, want an advertised address", cfg.RaftAdvertise)
 	}
 }
 
@@ -106,8 +124,79 @@ func TestValidateUpstreamDomainMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Upstreams["bad.example"] = "ftp://ghcr.io"
-	if err := cfg.Validate(); err == nil {
+	err := cfg.Validate()
+	if err == nil {
 		t.Fatal("expected unsupported upstream scheme to fail")
+	}
+	if !strings.Contains(err.Error(), `upstreams["bad.example"] must be an http or https URL`) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateDefaultUpstreamURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		upstream string
+		wantErr  bool
+	}{
+		{name: "http", upstream: "http://registry.example"},
+		{name: "https", upstream: "https://registry.example"},
+		{name: "surrounding spaces", upstream: "  https://registry.example  "},
+		{name: "ftp scheme", upstream: "ftp://127.0.0.1:1", wantErr: true},
+		{name: "missing scheme", upstream: "registry.example", wantErr: true},
+		{name: "missing host", upstream: "https://", wantErr: true},
+		{name: "blank", upstream: "   ", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Upstream = test.upstream
+			err := cfg.Validate()
+			if test.wantErr && err == nil {
+				t.Fatalf("expected upstream %q to be rejected", test.upstream)
+			}
+			if !test.wantErr && err != nil {
+				t.Fatalf("expected upstream %q to be accepted: %v", test.upstream, err)
+			}
+		})
+	}
+}
+
+func TestLoadValidatesDefaultUpstreamURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		want    string
+		wantErr bool
+	}{
+		{name: "http", yaml: "upstream: http://registry.example\n", want: "http://registry.example"},
+		{name: "https", yaml: "upstream: https://registry.example\n", want: "https://registry.example"},
+		{name: "quoted surrounding spaces", yaml: "upstream: \"  https://registry.example  \"\n", want: "https://registry.example"},
+		{name: "ftp scheme", yaml: "upstream: ftp://127.0.0.1:1\n", wantErr: true},
+		{name: "missing host", yaml: "upstream: https://\n", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			content := "listen: 127.0.0.1:5000\npeer_listen: 0.0.0.0:7947\n" + test.yaml +
+				"storage_path: ./data\ncache_ttl: 5m\ngc_interval: 1h\nmax_cache_bytes: 100\n"
+			path := writeConfigFile(t, content, 0o600)
+			cfg, err := Load(path)
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("expected unsupported upstream to fail to load")
+				}
+				if !strings.Contains(err.Error(), "must be an http or https URL") {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Upstream != test.want {
+				t.Fatalf("upstream=%q, want %q", cfg.Upstream, test.want)
+			}
+		})
 	}
 }
 
