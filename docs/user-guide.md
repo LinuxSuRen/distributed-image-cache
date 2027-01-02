@@ -20,18 +20,18 @@ go install github.com/LinuxSuRen/distributed-image-cache/cmd/image-cache@v0.0.1
 
 ```sh
 docker run --rm \
-  -p 5000:5000 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
+  -p 5050:5050 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
   -v image-cache-data:/var/lib/image-cache \
   ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
 ```
 
-镜像内置容器配置 `configs/container.yaml`：服务监听 `0.0.0.0:5000` 和 `0.0.0.0:7947`，`storage_path` 与 `raft_data_dir` 位于 `/var/lib/image-cache`，上面的命名卷会持久化缓存和 Raft 数据，端口发布后可直接从宿主机访问。容器以非 root 用户 `imagecache` 运行。
+镜像内置容器配置 `configs/container.yaml`：服务监听 `0.0.0.0:5050` 和 `0.0.0.0:7947`，`storage_path` 与 `raft_data_dir` 位于 `/var/lib/image-cache`，上面的命名卷会持久化缓存和 Raft 数据，端口发布后可直接从宿主机访问。容器以非 root 用户 `imagecache` 运行。
 
 需要自定义上游、节点身份或集群配置时，挂载自己的配置文件覆盖 `/etc/image-cache/config.yaml`：
 
 ```sh
 docker run --rm \
-  -p 5000:5000 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
+  -p 5050:5050 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
   -v image-cache-data:/var/lib/image-cache \
   -v "$PWD/config.yaml:/etc/image-cache/config.yaml:ro" \
   ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
@@ -73,13 +73,13 @@ image-cache docker probe
 `host.docker.internal` 和 `gateway.docker.internal` 是 Docker Desktop VM/容器网络内的宿主机别名，宿主机无法解析。probe 在 macOS/Windows 上遇到这类地址时不会从宿主机发起请求，而是输出 `reachable: skipped (Docker Desktop VM network)`、说明原因，并给出在容器内验证的命令，例如：
 
 ```sh
-docker run --rm --add-host=host.docker.internal:host-gateway curlimages/curl -fsS http://host.docker.internal:5000/healthz
+docker run --rm --add-host=host.docker.internal:host-gateway curlimages/curl -fsS http://host.docker.internal:5050/healthz
 ```
 
 如果探测失败或出现 loopback 提示，请先让缓存服务监听 Docker daemon 可访问的地址，再使用 `--mirror` 更新配置并重启 Docker：
 
 ```sh
-image-cache docker configure --mirror http://<host-reachable-address>:5000 --restart
+image-cache docker configure --mirror http://<host-reachable-address>:5050 --restart
 image-cache docker probe
 ```
 
@@ -121,8 +121,10 @@ upstream_credentials:
 访问：
 
 ```text
-http://<cache-node>:5000/
+http://<cache-node>:5050/
 ```
+
+> macOS 提示：AirPlay Receiver 默认监听 5000，并会以 403 响应来自 `localhost` / `[::1]` 的请求。服务默认端口已改为 5050；如果沿用旧配置的 5000，请关闭“系统设置 → 通用 → 隔空播放与接力 → AirPlay 接收器”，或把 `listen` 改为 5050 后重启服务，并重新执行 `image-cache docker configure` 更新 mirror 地址。
 
 管理台会显示节点状态、缓存大小、blob 数量、Leader 和上游 Registry。它每 5 秒刷新一次，不需要额外的前端服务。
 
@@ -138,7 +140,7 @@ http://<cache-node>:5000/
 bootstrap: false
 raft_advertise: "192.168.1.21:7949"
 control_peers:
-  - "http://192.168.1.20:5000"
+  - "http://192.168.1.20:5050"
 peers:
   - "http://192.168.1.20:7947"
 ```
@@ -162,10 +164,10 @@ Pi 2B 适合做边缘缓存节点。首次回源和大量并发拉取会受其 C
 ## 6. 常用检查
 
 ```sh
-curl http://127.0.0.1:5000/healthz
-curl http://127.0.0.1:5000/readyz
-curl http://127.0.0.1:5000/api/overview
-curl http://127.0.0.1:5000/cluster/status
+curl http://127.0.0.1:5050/healthz
+curl http://127.0.0.1:5050/readyz
+curl http://127.0.0.1:5050/api/overview
+curl http://127.0.0.1:5050/cluster/status
 ./image-cache version
 ```
 

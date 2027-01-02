@@ -23,7 +23,9 @@ go run ./cmd/image-cache --config configs/dev.yaml
 image-cache
 ```
 
-生产环境请显式传入自己的配置文件。内置配置只绑定本机的 `127.0.0.1:5000`，适合首次验证。
+生产环境请显式传入自己的配置文件。内置配置只绑定本机的 `127.0.0.1:5050`，适合首次验证。
+
+默认端口使用 `5050`，避开 macOS AirPlay Receiver 默认占用的 `5000`。如果显式把 `listen` 配成 `5000`，macOS 上需要关闭 AirPlay Receiver 或改用其他端口，否则浏览器和镜像代理可能收到来自 AirTunes 的 403。
 
 Docker daemon 指向本机代理。推荐使用二进制子命令，它会保留已有配置并幂等写入 mirror。默认配置路径按平台选择：Linux 为 `/etc/docker/daemon.json`，macOS/Windows 的 Docker Desktop 为 `~/.docker/daemon.json`；也可以用 `--daemon-config` 显式指定。
 
@@ -49,7 +51,7 @@ IMAGE_CACHE_ADMIN_TOKEN='strong-random-token' image-cache cache delete sha256:<d
 打开管理界面：
 
 ```text
-http://127.0.0.1:5000/
+http://127.0.0.1:5050/
 ```
 
 管理台直接嵌入 `cache-agent`，展示服务状态、缓存容量、blob 数量、Raft Leader 和上游 Registry。
@@ -57,7 +59,7 @@ http://127.0.0.1:5000/
 测试代理：
 
 ```sh
-curl http://127.0.0.1:5000/v2/
+curl http://127.0.0.1:5050/v2/
 ```
 
 日志默认使用 `info` 等级输出每个收到的请求摘要；排查缓存命中、路由或 peer 来源时，可设置 `log_level: debug`，或在启动时用 `IMAGE_CACHE_LOG_LEVEL=debug` 覆盖。完整字段和等级说明见 [运行配置](docs/configuration.md#日志)。

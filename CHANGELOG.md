@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 默认服务端口由 `5000` 调整为 `5050`，避开 macOS AirPlay Receiver 占用的 5000 端口导致的 AirTunes 403；旧配置可显式保留 `listen: "127.0.0.1:5000"`（macOS 需关闭 AirPlay Receiver）
 - 新增 `log_level`（`debug`/`info`/`warn`/`error`，默认 `info`）和 `IMAGE_CACHE_LOG_LEVEL` 环境变量覆盖；服务日志改为结构化分级输出
 - 新增结构化请求日志：每次收到请求记录方法、Host、路径、状态和耗时，`debug` 级别追加路由、上游、缓存命中与 blob 来源；4xx/5xx 分别按 warn/error 记录
 - 新增 `upstream_credentials` 上游 Registry 凭据配置，支持 `default` 与 `upstreams` 别名 key，以及 `password_env`/`password_file` 运行时解析；内联密码保存时保留并将配置文件权限收紧为 `0600`

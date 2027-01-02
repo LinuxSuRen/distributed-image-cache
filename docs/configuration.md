@@ -1,7 +1,7 @@
 # 运行配置
 
 ```yaml
-listen: "127.0.0.1:5000"
+listen: "127.0.0.1:5050"
 peer_listen: "0.0.0.0:7947"
 upstream: "https://registry-1.docker.io"
 # Optional per-domain upstreams. Keys are cache host aliases, values are
@@ -28,7 +28,7 @@ cluster_id: "edge-a"
 raft_bind: "0.0.0.0:7949"
 raft_advertise: "10.0.0.2:7949"
 control_peers:
-  - "http://10.0.0.2:5000"
+  - "http://10.0.0.2:5050"
 raft_data_dir: "./data/raft"
 bootstrap: true
 broadcast_address: "255.255.255.255:7948"
@@ -37,6 +37,8 @@ peers:
   - "http://10.0.0.3:7947"
 peer_timeout: "5s"
 ```
+
+服务默认端口是 `5050`，用于避开 macOS AirPlay Receiver 默认占用的 `5000`。macOS 上如果显式把 `listen` 配成 `5000`，浏览器或镜像代理请求可能被 AirTunes 接管并返回 403；请改用 `5050`，或在系统设置中关闭 AirPlay Receiver。Linux 上继续使用 5000 不受此影响。
 
 `bootstrap` 用于空的 Raft 数据目录。程序会在第一次启动时初始化单节点集群，之后即使配置仍然保留 `bootstrap: true`，也会检测已有 Raft 状态并恢复集群，不会再次调用 bootstrap。后续节点设置 `bootstrap: false`，通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。
 
@@ -81,11 +83,11 @@ IMAGE_CACHE_LOG_LEVEL=debug image-cache --config configs/dev.yaml
 
 ## 容器配置
 
-容器镜像使用仓库中的 `configs/container.yaml`：`listen: "0.0.0.0:5000"`、`peer_listen: "0.0.0.0:7947"`，`storage_path` 和 `raft_data_dir` 分别指向 `/var/lib/image-cache` 与 `/var/lib/image-cache/raft`，配合镜像声明的 `/var/lib/image-cache` 卷持久化。默认配置是单节点模式，`raft_bind` 与 `raft_advertise` 保持 `127.0.0.1:7949`。多节点部署需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 改成其他节点可访问的地址。该配置只影响容器镜像启动，不改变二进制默认使用的 `configs/dev.yaml` 或内置单节点开发配置。
+容器镜像使用仓库中的 `configs/container.yaml`：`listen: "0.0.0.0:5050"`、`peer_listen: "0.0.0.0:7947"`，`storage_path` 和 `raft_data_dir` 分别指向 `/var/lib/image-cache` 与 `/var/lib/image-cache/raft`，配合镜像声明的 `/var/lib/image-cache` 卷持久化。默认配置是单节点模式，`raft_bind` 与 `raft_advertise` 保持 `127.0.0.1:7949`。多节点部署需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 改成其他节点可访问的地址。该配置只影响容器镜像启动，不改变二进制默认使用的 `configs/dev.yaml` 或内置单节点开发配置。
 
 ## Raspberry Pi 2B 配置
 
-仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。`raft_bind` 可以保持 `0.0.0.0:7949` 监听所有网卡，Raft transport 会使用 `raft_advertise` 作为对外地址；未配置 `raft_advertise` 时回退到 bind 地址。
+仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5050` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。`raft_bind` 可以保持 `0.0.0.0:7949` 监听所有网卡，Raft transport 会使用 `raft_advertise` 作为对外地址；未配置 `raft_advertise` 时回退到 bind 地址。
 
 ## 管理操作令牌
 

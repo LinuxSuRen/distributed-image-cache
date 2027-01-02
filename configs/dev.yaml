@@ -1,4 +1,4 @@
-listen: "127.0.0.1:5000"
+listen: "127.0.0.1:5050"
 peer_listen: "0.0.0.0:7947"
 upstream: "https://registry-1.docker.io"
 # Optional cache host aliases. A request whose Host or X-Registry-Host matches
