@@ -419,7 +419,7 @@ type registryRuntime struct {
 }
 
 func newRegistryRuntime(cfg config.Config) (*registryRuntime, error) {
-	defaultRoute, routes, peerRoutes, err := buildRegistryRoutes(cfg)
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutesWithCredentials(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -459,6 +459,32 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 
 func normalizeRouteAlias(domain string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+}
+
+// buildRegistryRoutesWithCredentials wraps buildRegistryRoutes and attaches the
+// credentials configured for the default upstream and each cache Host alias.
+// Secret sources are resolved here, so both startup and a runtime routing
+// update fail before routes are served or a configuration is persisted. This is
+// kept separate from buildRegistryRoutes so routing construction stays
+// independent of credential handling.
+func buildRegistryRoutesWithCredentials(cfg config.Config) (registry.Route, map[string]registry.Route, []peerHealthRoute, error) {
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutes(cfg)
+	if err != nil {
+		return registry.Route{}, nil, nil, err
+	}
+	credentials, err := cfg.ResolveUpstreamCredentials()
+	if err != nil {
+		return registry.Route{}, nil, nil, err
+	}
+	if credential, ok := credentials[config.NormalizeUpstreamCredentialKey("default")]; ok {
+		defaultRoute.Client.SetCredentials(credential.Username, credential.Password)
+	}
+	for domain, route := range routes {
+		if credential, ok := credentials[config.NormalizeUpstreamCredentialKey(domain)]; ok {
+			route.Client.SetCredentials(credential.Username, credential.Password)
+		}
+	}
+	return defaultRoute, routes, peerRoutes, nil
 }
 
 // routingConfigError carries the stable API response for a failed runtime
@@ -534,7 +560,7 @@ func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]st
 	if err := next.Validate(); err != nil {
 		return config.Config{}, invalidRoutingConfig(err)
 	}
-	defaultRoute, routes, peerRoutes, err := buildRegistryRoutes(next)
+	defaultRoute, routes, peerRoutes, err := buildRegistryRoutesWithCredentials(next)
 	if err != nil {
 		return config.Config{}, invalidRoutingConfig(err)
 	}

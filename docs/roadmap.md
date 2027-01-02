@@ -9,7 +9,7 @@ v0.0.14 在 v0.0.13 的基础上增加了按缓存 Host 选择不同上游 Regis
 
 | 领域 | 当前能力 | 与目标形态的差距 |
 |---|---|---|
-| Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token、按缓存 Host 的多上游路由 | 还没有 push-through、签名策略和完整 Registry 兼容矩阵；同一个缓存 Host 不能从 Docker 请求中推断多个原始 Registry |
+| Registry | OCI manifest/blob 代理、manifest TTL、Docker Hub Bearer token、按缓存 Host 的多上游路由、上游 Registry Basic/Bearer 凭据 | 还没有 push-through、签名策略、OAuth 刷新和完整 Registry 兼容矩阵；同一个缓存 Host 不能从 Docker 请求中推断多个原始 Registry |
 | 数据层 | `BlobStore` 接口、本地 CAS、HTTP peer provider | 已提供公开 BlobSource 接口、HTTP Range、固定大小的并发 Range 分块下载，以及按上游 Registry/repository 的 peer 健康评分和临时熔断，仍缺少 provider 插件注册机制、持久化健康历史和跨节点 Registry 探测 |
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播，重启幂等恢复 | 还没有成员认证、网络分区策略和状态重建工具 |
 | 管理台 | 内置只读概览、缓存容量、Leader 状态、缓存条目 CLI 查询和受保护删除 | 还没有节点操作、跨节点缓存转移、配置编辑、任务和审计页面 |
@@ -24,6 +24,7 @@ v0.0.14 在 v0.0.13 的基础上增加了按缓存 Host 选择不同上游 Regis
 - 已有 Raft 数据目录的重启恢复和重复 bootstrap 防护（已支持）
 - 管理 API 认证和只读/管理员权限（已支持管理令牌）
 - 配置校验、磁盘预检查和安全默认值（已支持 peer token、join token 和可选 HTTPS）
+- 上游 Registry 凭据（已支持 `upstream_credentials` 的 `default`/别名 key、`password_env`/`password_file`，以及 Basic 与 Docker Hub Bearer token 认证；仍不支持 OAuth 刷新和运行时 API 编辑凭据）
 - 结构化日志和完整 Prometheus 指标
 - Docker mirror CLI 配置和安装流程复用（已支持）
 

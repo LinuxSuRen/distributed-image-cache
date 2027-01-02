@@ -60,7 +60,19 @@ http://127.0.0.1:5000/
 curl http://127.0.0.1:5000/v2/
 ```
 
-默认上游是 `https://registry-1.docker.io`。可以在 `upstreams` 中把缓存 Host 别名映射到多个 Registry。生产环境建议使用 HTTPS 上游、节点间 mTLS，以及专用的 Docker Hub 凭据配置。
+默认上游是 `https://registry-1.docker.io`。可以在 `upstreams` 中把缓存 Host 别名映射到多个 Registry，并使用 `upstream_credentials` 为默认上游（key 为 `default`）或每个别名配置上游 Registry 凭据：
+
+```yaml
+upstream_credentials:
+  default:
+    username: "docker-user"
+    password_env: "IMAGE_CACHE_UPSTREAM_PASSWORD"
+  ghcr-cache.example:
+    username: "ghcr-user"
+    password_file: "/run/secrets/ghcr-password"
+```
+
+推荐通过 `password_env` 或 `password_file` 提供密码，避免把明文密码写进配置文件。内联 `password` 仅适合本地验证，保存包含内联密码的配置时文件权限会收紧为 `0600`。凭据只在运行时解析，不会写入日志或管理 API 响应。生产环境仍建议使用 HTTPS 上游和节点间 mTLS。完整说明和当前限制见 [运行配置](docs/configuration.md#上游-registry-凭据)。
 
 ## 安装方式
 

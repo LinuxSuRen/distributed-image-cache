@@ -37,7 +37,7 @@ docker run --rm \
   ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
 ```
 
-默认容器配置是单节点模式，Raft 只监听容器回环地址。多节点容器部署时，需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 设为其他节点可访问的地址。生产环境应提供自己的配置文件和上游 Registry 凭据，并使用 HTTPS。
+默认容器配置是单节点模式，Raft 只监听容器回环地址。多节点容器部署时，需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 设为其他节点可访问的地址。生产环境应提供自己的配置文件和上游 Registry 凭据（推荐通过环境变量或密钥文件注入密码），并使用 HTTPS。
 
 ## 2. 配置 Docker mirror
 
@@ -99,6 +99,20 @@ upstreams:
 ```
 
 把 `ghcr-cache.example` 和 `quay-cache.example` 解析到缓存节点后，使用 `ghcr-cache.example/org/image:tag` 或 `quay-cache.example/org/image:tag` 拉取。反向代理也可以传递 `X-Registry-Host` 来选择已配置的映射。未匹配的 Host 使用默认 `upstream`，服务不会根据请求动态访问未配置的域名。
+
+需要认证的私有 Registry 用 `upstream_credentials` 配置 Basic 凭据。key 为 `default` 时作用于默认 `upstream`，为 `upstreams` 中的缓存 Host 别名时作用于对应路由：
+
+```yaml
+upstream_credentials:
+  default:
+    username: "docker-user"
+    password_env: "IMAGE_CACHE_UPSTREAM_PASSWORD"
+  ghcr-cache.example:
+    username: "ghcr-user"
+    password_file: "/run/secrets/ghcr-password"
+```
+
+每个条目只能设置 `password`、`password_env`、`password_file` 之一。推荐使用环境变量或密钥文件，避免把明文密码写进配置文件；内联 `password` 仅建议本地验证，保存含内联密码的配置时文件权限会收紧为 `0600`，但仍不应提交到版本库。环境变量和密码文件在运行时解析，解析后的密码不会写回配置文件，也不会出现在日志或管理 API 响应中。缺失或无效的凭据会在启动时或路由配置落盘前报错。管理 API 当前只编辑 `upstream` 和 `upstreams`，不支持修改或查看凭据；修改凭据或删除带凭据的别名需要编辑配置文件并重启服务。当前支持 Basic 认证和 Docker Hub 风格 Bearer token 的 Basic 换取流程，不支持 OAuth 刷新或 token 自动续期。
 
 普通启动 `image-cache` 或 `image-cache.service` 不会修改 Docker daemon 配置。`deployments/install.sh` 负责安装文件、创建运行目录并生成 systemd 可写路径 drop-in，Docker daemon 配置动作也委托给同一个 CLI 子命令。
 
