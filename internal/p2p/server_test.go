@@ -7,9 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -91,6 +94,114 @@ func TestPeerHealthProbe(t *testing.T) {
 	status := source.Health(context.Background())
 	if len(status) != 1 || !status[0].Healthy || status[0].StatusCode != http.StatusOK {
 		t.Fatalf("unexpected peer status %#v", status)
+	}
+}
+
+func TestPeerHealthProbesAreConcurrentAndBounded(t *testing.T) {
+	timeout := 250 * time.Millisecond
+	peers := []string{
+		startBlackholePeer(t),
+		startBlackholePeer(t),
+		startBlackholePeer(t),
+		startBlackholePeer(t),
+	}
+	source := NewSourceWithTimeout(peers, timeout)
+	started := time.Now()
+	statuses := source.Health(context.Background())
+	elapsed := time.Since(started)
+	// Four sequential probes would take at least 1s. Concurrent probes should
+	// finish close to one timeout even when the scheduler is busy.
+	if elapsed >= 4*timeout {
+		t.Fatalf("health probes took %s for %d timed out peers, want concurrent completion near %s", elapsed, len(peers), timeout)
+	}
+	if len(statuses) != len(peers) {
+		t.Fatalf("peer statuses=%d, want %d", len(statuses), len(peers))
+	}
+	for _, status := range statuses {
+		if status.Healthy {
+			t.Fatalf("timed out peer reported healthy: %#v", status)
+		}
+		if status.Error == "" {
+			t.Fatalf("timed out peer has no error: %#v", status)
+		}
+		if status.FailureCount == 0 {
+			t.Fatalf("timed out peer failure was not recorded: %#v", status)
+		}
+	}
+}
+
+func TestSourceRecordsSuccessOnlyAfterDigestVerification(t *testing.T) {
+	data := []byte("verified blob")
+	digest := testBlobDigest(data)
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Put(context.Background(), digest, bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewServer(blobs))
+	defer server.Close()
+	source := NewSourceWithTimeout([]string{server.URL}, time.Second)
+	reader, err := source.FetchBlob(context.Background(), "library/test", digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := PeerStatus{URL: server.URL}
+	source.addHealthSnapshot(&status, server.URL)
+	if status.SuccessCount != 0 {
+		t.Fatalf("peer success was counted before the payload was verified: %#v", status)
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	status = PeerStatus{URL: server.URL}
+	source.addHealthSnapshot(&status, server.URL)
+	if status.SuccessCount != 1 || status.FailureCount != 0 {
+		t.Fatalf("verified fetch stats=%#v, want one success and no failures", status)
+	}
+}
+
+func TestSourceRejectsCorruptPeerBlobAndRecordsFailure(t *testing.T) {
+	data := []byte("hello")
+	digest := testBlobDigest(data)
+	corrupt := bytes.Repeat([]byte("x"), len(data))
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/cache/v1/health":
+			_, _ = w.Write([]byte(`{"data":{"healthy":true}}`))
+		case strings.Contains(r.URL.Path, "/cache/v1/blobs/"):
+			w.Header().Set("Content-Length", strconv.Itoa(len(corrupt)))
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(corrupt)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer peer.Close()
+	source := NewSourceWithTimeout([]string{peer.URL}, time.Second)
+	reader, err := source.FetchBlob(context.Background(), "library/test", digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, reader); err == nil {
+		t.Fatal("corrupt peer payload was accepted")
+	} else if !strings.Contains(err.Error(), "digest") {
+		t.Fatalf("unexpected corrupt payload error: %v", err)
+	}
+	_ = reader.Close()
+	status := PeerStatus{URL: peer.URL}
+	source.addHealthSnapshot(&status, peer.URL)
+	if status.SuccessCount != 0 || status.FailureCount == 0 {
+		t.Fatalf("corrupt peer fetch stats=%#v, want a recorded failure and no success", status)
+	}
+	if status.LastFetchError == "" {
+		t.Fatalf("corrupt peer fetch error is missing: %#v", status)
 	}
 }
 
@@ -182,4 +293,46 @@ func TestSourceDoesNotCircuitOnExpectedBlobMiss(t *testing.T) {
 	if len(peers) != 2 || peers[0] != "http://missing" {
 		t.Fatalf("ordered peers=%v, want a missing blob to leave the peer eligible", peers)
 	}
+}
+
+// startBlackholePeer accepts TCP connections but never writes an HTTP
+// response, matching a frozen peer process or a network black hole.
+func startBlackholePeer(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu       sync.Mutex
+		accepted []net.Conn
+	)
+	acceptDone := make(chan struct{})
+	go func() {
+		defer close(acceptDone)
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			mu.Lock()
+			accepted = append(accepted, conn)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-acceptDone
+		mu.Lock()
+		for _, conn := range accepted {
+			_ = conn.Close()
+		}
+		mu.Unlock()
+	})
+	return "http://" + listener.Addr().String()
+}
+
+func testBlobDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

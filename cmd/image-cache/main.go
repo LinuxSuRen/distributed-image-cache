@@ -394,7 +394,7 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 	if err != nil {
 		return registry.Route{}, nil, nil, err
 	}
-	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
+	peers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, cfg.Upstream, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 	defaultRoute := registry.Route{Name: "default", Client: upstream, Source: registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}}
 	routes := make(map[string]registry.Route, len(cfg.Upstreams))
 	for domain, endpoint := range cfg.Upstreams {
@@ -402,7 +402,7 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 		if err != nil {
 			return registry.Route{}, nil, nil, fmt.Errorf("configure upstream for %s: %w", domain, err)
 		}
-		routePeers := p2p.NewSourceForRegistry(cfg.Peers, endpoint, cfg.ClusterToken)
+		routePeers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, endpoint, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
 	}
 	return defaultRoute, routes, peers, nil
