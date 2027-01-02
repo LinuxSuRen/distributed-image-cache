@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 默认服务端口由 `5000` 调整为 `5050`，避开 macOS AirPlay Receiver 占用的 5000 端口导致的 AirTunes 403；旧配置可显式保留 `listen: "127.0.0.1:5000"`（macOS 需关闭 AirPlay Receiver）
 - 新增 `upstream_credentials` 上游 Registry 凭据配置，支持 `default` 与 `upstreams` 别名 key，以及 `password_env`/`password_file` 运行时解析；内联密码保存时保留并将配置文件权限收紧为 `0600`
 - Registry 客户端支持 `WWW-Authenticate: Basic` 重试和 Docker Hub 风格 Bearer token endpoint 的 Basic 认证；401 只重试一次
 - 凭据只在运行时解析，不写入日志、配置文件或 `/api/config` 响应；缺失或无效凭据会在启动或路由配置落盘前报错

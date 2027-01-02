@@ -17,7 +17,7 @@ import (
 )
 
 const LinuxDefaultConfigPath = "/etc/docker/daemon.json"
-const DefaultMirror = "http://127.0.0.1:5000"
+const DefaultMirror = "http://127.0.0.1:5050"
 
 // DefaultConfigPath returns Docker's daemon config path for goos. Linux uses
 // the system-wide location, while Docker Desktop on macOS and Windows stores

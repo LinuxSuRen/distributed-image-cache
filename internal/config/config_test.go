@@ -29,7 +29,7 @@ func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != "127.0.0.1:5000" || cfg.Upstream != "https://registry-1.docker.io" || !cfg.Bootstrap {
+	if cfg.Listen != "127.0.0.1:5050" || cfg.Upstream != "https://registry-1.docker.io" || !cfg.Bootstrap {
 		t.Fatalf("unexpected embedded default: %#v", cfg)
 	}
 	if cfg.StoragePath != "./data" || cfg.RaftDataDir != "./data/raft" {
@@ -395,5 +395,17 @@ func TestSavePreservesModeAndOmitsConfigPath(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "ConfigPath") {
 		t.Fatal("internal ConfigPath leaked into YAML")
+	}
+}
+
+func TestRepositoryProfilesUsePort5050(t *testing.T) {
+	for _, path := range []string{"../../configs/dev.yaml", "../../configs/container.yaml", "../../configs/raspberry-pi-2b.yaml"} {
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load %s: %v", path, err)
+		}
+		if !strings.HasSuffix(cfg.Listen, ":5050") {
+			t.Fatalf("%s listen=%q, want port 5050 to avoid macOS AirPlay", path, cfg.Listen)
+		}
 	}
 }

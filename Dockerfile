@@ -21,7 +21,7 @@ COPY configs/container.yaml /etc/image-cache/config.yaml
 RUN chmod 0644 /etc/image-cache/config.yaml && mkdir -p /var/lib/image-cache && chown -R imagecache:imagecache /var/lib/image-cache
 WORKDIR /var/lib/image-cache
 USER imagecache
-EXPOSE 5000 7947 7948 7949
+EXPOSE 5050 7947 7948 7949
 VOLUME ["/var/lib/image-cache"]
 ENTRYPOINT ["/usr/local/bin/image-cache"]
 CMD ["--config", "/etc/image-cache/config.yaml"]

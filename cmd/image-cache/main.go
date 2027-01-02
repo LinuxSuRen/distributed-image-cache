@@ -214,7 +214,7 @@ func runCacheCommand(args []string, output io.Writer, client *http.Client) error
 	if client == nil {
 		client = http.DefaultClient
 	}
-	cli := cacheCLI{Endpoint: "http://127.0.0.1:5000", AdminToken: os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"), Output: output, Client: client}
+	cli := cacheCLI{Endpoint: "http://127.0.0.1:5050", AdminToken: os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"), Output: output, Client: client}
 	switch args[0] {
 	case "list":
 		return cli.list(args[1:])

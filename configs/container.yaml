@@ -3,7 +3,7 @@
 # the /var/lib/image-cache volume. Raft stays on loopback for the single-node
 # default; multi-node deployments should provide their own profile with unique
 # node_id/cluster_id and a reachable raft_bind/raft_advertise.
-listen: "0.0.0.0:5000"
+listen: "0.0.0.0:5050"
 peer_listen: "0.0.0.0:7947"
 upstream: "https://registry-1.docker.io"
 storage_path: "/var/lib/image-cache"
