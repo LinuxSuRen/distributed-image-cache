@@ -19,6 +19,11 @@ var embeddedDefault []byte
 
 const DefaultPath = "configs/dev.yaml"
 
+// DefaultPeerTimeout bounds peer health probes and the connection and response
+// header phases of peer blob requests. The actual blob body can be streaming
+// for much longer, so it is intentionally not limited by this value.
+const DefaultPeerTimeout = 5 * time.Second
+
 type Duration time.Duration
 
 func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
@@ -52,6 +57,7 @@ type Config struct {
 	BroadcastAddress  string            `yaml:"broadcast_address"`
 	BroadcastInterval Duration          `yaml:"broadcast_interval"`
 	Peers             []string          `yaml:"peers"`
+	PeerTimeout       Duration          `yaml:"peer_timeout"`
 	AdminToken        string            `yaml:"admin_token"`
 	EnableAdminOps    bool              `yaml:"enable_admin_operations"`
 	ClusterToken      string            `yaml:"cluster_token"`
@@ -203,10 +209,23 @@ func loadBytes(raw []byte, source string) (Config, error) {
 	if token := os.Getenv("IMAGE_CACHE_CLUSTER_TOKEN"); token != "" {
 		cfg.ClusterToken = token
 	}
+	if cfg.PeerTimeout.Duration() == 0 {
+		cfg.PeerTimeout = Duration(DefaultPeerTimeout)
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// PeerTimeoutDuration returns the configured peer timeout. Configurations and
+// tests that construct Config directly without peer_timeout keep the same
+// default as configurations loaded from disk.
+func (c Config) PeerTimeoutDuration() time.Duration {
+	if c.PeerTimeout <= 0 {
+		return DefaultPeerTimeout
+	}
+	return c.PeerTimeout.Duration()
 }
 
 func (c Config) Validate() error {
@@ -225,6 +244,8 @@ func (c Config) Validate() error {
 		return errors.New("gc_interval must be positive")
 	case c.MaxCacheBytes <= 0:
 		return errors.New("max_cache_bytes must be positive")
+	case c.PeerTimeout.Duration() < 0:
+		return errors.New("peer_timeout must not be negative")
 	case c.EnableAdminOps && c.AdminToken == "":
 		return errors.New("admin_token is required when enable_admin_operations is true")
 	case (c.TLSCert == "") != (c.TLSKey == ""):
