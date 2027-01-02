@@ -158,6 +158,62 @@ func TestRoutingConfigAPIUpdatesRoutesWithAdminToken(t *testing.T) {
 	}
 }
 
+func TestRoutingConfigAPISaveKeepsEnvironmentTokensOutOfFile(t *testing.T) {
+	t.Setenv("IMAGE_CACHE_ADMIN_TOKEN", "env-secret-admin")
+	t.Setenv("IMAGE_CACHE_CLUSTER_TOKEN", "env-secret-cluster")
+	path := t.TempDir() + "/config.yaml"
+	content := "listen: 127.0.0.1:5000\npeer_listen: 127.0.0.1:7947\nupstream: https://registry.example\nstorage_path: ./data\ncache_ttl: 5m\ngc_interval: 1h\nmax_cache_bytes: 1024\nenable_admin_operations: true\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
+	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://new.example","upstreams":{"ghcr-cache.example":"https://ghcr.io"}}`))
+	request.Header.Set("Authorization", "Bearer env-secret-admin")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("config update status=%d %s", response.Code, response.Body.String())
+	}
+	current := runtime.Current()
+	if current.AdminToken != "env-secret-admin" || current.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("runtime lost environment tokens after save: %#v", current)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "env-secret-admin") || strings.Contains(string(raw), "env-secret-cluster") {
+		t.Fatalf("environment tokens leaked into config:\n%s", raw)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("config mode=%#o without persisted tokens, want 0644", info.Mode().Perm())
+	}
+
+	request = httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://second.example"}`))
+	request.Header.Set("Authorization", "Bearer env-secret-admin")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("environment admin token stopped working after save: status=%d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestRoutingUpdateUsesNewManifestUpstreamImmediately(t *testing.T) {
 	newUpstream := func(calls *atomic.Int32, body string) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
