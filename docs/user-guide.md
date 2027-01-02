@@ -50,6 +50,15 @@ image-cache docker probe
 
 它会读取当前 `registry-mirrors`，请求 mirror 的 `/healthz`，并在 Docker Desktop 使用 loopback 地址时给出虚拟机网络提示。
 
+如果探测失败或出现 loopback 提示，请先让缓存服务监听 Docker daemon 可访问的地址，再使用 `--mirror` 更新配置并重启 Docker：
+
+```sh
+image-cache docker configure --mirror http://<host-reachable-address>:5000 --restart
+image-cache docker probe
+```
+
+确认 probe 输出 `reachable: true` 后再执行镜像拉取。HTTP mirror 还需要 Docker daemon 的 `insecure-registries` 配置，生产环境建议使用 HTTPS。
+
 Linux 优先使用 `systemctl try-restart docker.service`。macOS 和 Windows 使用 `docker desktop restart`，适用于 Docker Desktop。没有可用的原生管理器时，命令会提示手动重启，不会假设当前系统是 Linux。
 
 Docker 官方的 `registry-mirrors` 只用于 Docker Hub。对于其他 Registry，请在镜像引用中使用缓存节点的 Registry 地址，或使用目标运行时自己的 registry 配置机制。CLI 不会写入 Docker daemon 不认识的通用 `registries` 字段。

@@ -26,6 +26,26 @@ image-cache docker probe --daemon-config /etc/docker/daemon.json
 
 在 macOS 或 Windows Docker Desktop 上，如果结果显示 `127.0.0.1` 或 `localhost`，会提示 Docker daemon 位于虚拟机中。此时应使用 Docker daemon 能访问的宿主机地址，并再次执行 probe 验证。probe 不修改 daemon 配置，也不会重启 Docker。
 
+恢复步骤可以按这个顺序执行：
+
+```sh
+# 让缓存服务监听局域网地址后，写入 Docker Desktop 可访问的地址
+image-cache docker configure --daemon-config ~/.docker/daemon.json \
+  --mirror http://<host-reachable-address>:5000 --restart
+image-cache docker probe --daemon-config ~/.docker/daemon.json
+```
+
+`<host-reachable-address>` 可以是 Docker Desktop 支持的宿主机别名，也可以是局域网 IP。probe 显示 `reachable: true` 后再执行 `docker pull`。如果使用 HTTP mirror，还需要在 Docker daemon 的 `insecure-registries` 中配置同一个地址，生产环境建议使用 HTTPS。
+
+### Docker mirror probe 验证矩阵
+
+| 环境 | mirror 地址 | probe 预期 | 处理方式 |
+| --- | --- | --- | --- |
+| Linux + systemd | `http://127.0.0.1:5000` | `reachable: true` | 直接重启 Docker daemon 后拉取镜像 |
+| macOS Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
+| Windows Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
+| 任意系统 | 不可达地址 | `reachable: false` | 检查缓存监听地址、端口、防火墙和 TLS/HTTP 配置 |
+
 命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 会按平台选择管理器。Linux 使用 systemd，macOS 和 Windows 使用 Docker Desktop CLI，其他环境在找不到管理器时提示手动重启。
 
 Docker 官方的 `registry-mirrors` 只对 Docker Hub 生效。其他 Registry 需要显式使用缓存节点地址，或由 containerd/Podman 等运行时的 registry 配置完成。此命令不会写入 Docker daemon 不支持的通用 `registries` 字段。
