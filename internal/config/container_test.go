@@ -11,7 +11,7 @@ func TestContainerProfileUsesVolumeAndAllInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load container profile: %v", err)
 	}
-	if cfg.Listen != "0.0.0.0:5000" || cfg.PeerListen != "0.0.0.0:7947" {
+	if cfg.Listen != "0.0.0.0:5050" || cfg.PeerListen != "0.0.0.0:7947" {
 		t.Fatalf("container listeners must be reachable through published ports: %#v", cfg)
 	}
 	if cfg.StoragePath != "/var/lib/image-cache" || cfg.RaftDataDir != "/var/lib/image-cache/raft" {
@@ -34,6 +34,7 @@ func TestDockerfileUsesContainerProfile(t *testing.T) {
 		"WORKDIR /var/lib/image-cache",
 		"USER imagecache",
 		"VOLUME [\"/var/lib/image-cache\"]",
+		"EXPOSE 5050 7947 7948 7949",
 	} {
 		if !strings.Contains(dockerfile, line) {
 			t.Fatalf("Dockerfile is missing %q", line)

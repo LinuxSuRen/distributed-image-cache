@@ -5,10 +5,14 @@
 安装后将本机代理加入 Docker daemon 配置：Linux 为 `/etc/docker/daemon.json`，macOS/Windows Docker Desktop 为 `~/.docker/daemon.json`：
 
 ```json
-{"registry-mirrors":["http://127.0.0.1:5000"]}
+{"registry-mirrors":["http://127.0.0.1:5050"]}
 ```
 
 修改后重启 Docker daemon。原有 JSON 配置必须合并保留，不能覆盖其他字段。
+
+## 端口选择与 macOS AirPlay
+
+服务默认监听 `5050`，避免与 macOS AirPlay Receiver 默认使用的 `5000` 冲突。AirPlay Receiver 开启时会在 `*:5000` 上响应请求并返回 403（响应头 `Server: AirTunes/...`），因此如果显式把 `listen` 配成 `5000`，管理台、镜像代理或 peer 请求可能命中 AirPlay。请使用默认的 5050，或关闭“系统设置 → 通用 → 隔空播放与接力 → AirPlay 接收器”。从旧配置迁移时，修改 `listen` 后重新运行 `image-cache docker configure`，让 Docker mirror 也指向新端口。
 
 ## Docker daemon 配置
 
@@ -38,11 +42,11 @@ image-cache docker probe --daemon-config /etc/docker/daemon.json
 
 ```sh
 # 让缓存服务监听局域网地址后，写入 Docker Desktop 可访问的地址
-image-cache docker configure --mirror http://<host-reachable-address>:5000 --restart
+image-cache docker configure --mirror http://<host-reachable-address>:5050 --restart
 image-cache docker probe
 # 需要时仍可显式指定路径
 image-cache docker configure --daemon-config ~/.docker/daemon.json \
-  --mirror http://<host-reachable-address>:5000 --restart
+  --mirror http://<host-reachable-address>:5050 --restart
 ```
 
 `<host-reachable-address>` 可以是 Docker Desktop 支持的宿主机别名，也可以是局域网 IP。probe 显示 `reachable: true` 后再执行 `docker pull`；显示 `reachable: skipped` 时，请按 `verification` 的容器内命令验证。如果使用 HTTP mirror，还需要在 Docker daemon 的 `insecure-registries` 中配置同一个地址，生产环境建议使用 HTTPS。
@@ -51,10 +55,10 @@ image-cache docker configure --daemon-config ~/.docker/daemon.json \
 
 | 环境 | mirror 地址 | probe 预期 | 处理方式 |
 | --- | --- | --- | --- |
-| Linux + systemd | `http://127.0.0.1:5000` | `reachable: true` | 直接重启 Docker daemon 后拉取镜像 |
-| macOS Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
-| Windows Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
-| macOS/Windows Docker Desktop | `http://host.docker.internal:5000` 或 `http://gateway.docker.internal:5000` | `reachable: skipped (Docker Desktop VM network)` | 按 `verification` 提示在容器内验证 |
+| Linux + systemd | `http://127.0.0.1:5050` | `reachable: true` | 直接重启 Docker daemon 后拉取镜像 |
+| macOS Docker Desktop | `http://127.0.0.1:5050` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
+| Windows Docker Desktop | `http://127.0.0.1:5050` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
+| macOS/Windows Docker Desktop | `http://host.docker.internal:5050` 或 `http://gateway.docker.internal:5050` | `reachable: skipped (Docker Desktop VM network)` | 按 `verification` 提示在容器内验证 |
 | 任意系统 | 不可达地址 | `reachable: false` | 检查缓存监听地址、端口、防火墙和 TLS/HTTP 配置 |
 
 命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 会按平台选择管理器。Linux 使用 systemd，macOS 和 Windows 使用 Docker Desktop CLI，其他环境在找不到管理器时提示手动重启。
@@ -102,7 +106,7 @@ systemd-analyze verify /etc/systemd/system/image-cache.service
 sudo -u image-cache test -w /mnt/usb/image-cache && echo writable
 
 # 4. 验证管理台可以保存上游配置（令牌需要与服务端一致）
-curl -fsS -X PUT http://127.0.0.1:5000/api/config \
+curl -fsS -X PUT http://127.0.0.1:5050/api/config \
   -H "Authorization: Bearer $IMAGE_CACHE_ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"upstream":"https://registry-1.docker.io","upstreams":{}}'
@@ -121,7 +125,7 @@ ls -ld /etc/image-cache /etc/image-cache/config.yaml
 
 ```sh
 image-cache cache list
-image-cache cache list --endpoint http://127.0.0.1:5000 --limit 50
+image-cache cache list --endpoint http://127.0.0.1:5050 --limit 50
 ```
 
 需要释放本地磁盘空间时，可以先从列表复制完整的 `sha256:` digest，再使用管理员令牌删除指定条目：
@@ -156,7 +160,7 @@ Raft 状态保存在 `raft_data_dir`，默认是 `storage_path/raft`。配置文
 
 ## 内置管理界面
 
-浏览器访问 `http://<node>:5000/` 即可打开控制台。静态资源通过 Go `embed` 编译进二进制，不需要 Node.js、Nginx 或单独的前端进程。控制台每 5 秒读取 `/api/overview`。
+浏览器访问 `http://<node>:5050/` 即可打开控制台。静态资源通过 Go `embed` 编译进二进制，不需要 Node.js、Nginx 或单独的前端进程。控制台每 5 秒读取 `/api/overview`。
 
 管理台的运行配置区域支持修改默认上游和 `upstreams` 域名映射。该接口使用管理员令牌保护，服务端必须启用 `enable_admin_operations`。保存采用原子替换并立即更新内存中的路由。令牌不会写入浏览器存储。
 

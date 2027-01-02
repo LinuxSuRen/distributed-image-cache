@@ -44,11 +44,11 @@ jobs:
           }
           trap cleanup EXIT
           docker run -d --name image-cache-ci \
-            -p 5000:5000 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
+            -p 5050:5050 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
             -v image-cache-ci-data:/var/lib/image-cache \
             image-cache:ci
           for attempt in $(seq 1 30); do
-            if curl --fail --silent --output /dev/null http://127.0.0.1:5000/healthz; then
+            if curl --fail --silent --output /dev/null http://127.0.0.1:5050/healthz; then
               ready=1
               break
             fi
@@ -62,8 +62,8 @@ jobs:
             docker logs image-cache-ci
             exit 1
           fi
-          curl --fail --silent --show-error http://127.0.0.1:5000/healthz
-          curl --fail --silent --show-error http://127.0.0.1:5000/api/overview \
+          curl --fail --silent --show-error http://127.0.0.1:5050/healthz
+          curl --fail --silent --show-error http://127.0.0.1:5050/api/overview \
             | grep --quiet '"storage_path":"/var/lib/image-cache"'
           docker run --rm --entrypoint sh --volume image-cache-ci-data:/volume image-cache:ci \
             -euxc 'test -d /volume/blobs/sha256 && test -d /volume/raft'

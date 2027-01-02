@@ -1093,3 +1093,29 @@ func diskUsageBytes(t *testing.T, dir string) int64 {
 	}
 	return total
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestCacheCLIDefaultEndpointUsesPort5050(t *testing.T) {
+	var requested string
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requested = request.URL.String()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"data":{"items":[],"count":0}}`)),
+			Request:    request,
+		}, nil
+	})}
+	if err := runCacheCommand([]string{"list"}, io.Discard, client); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(requested, "http://127.0.0.1:5050/api/cache/blobs?") {
+		t.Fatalf("cache CLI default endpoint requested %q", requested)
+	}
+}

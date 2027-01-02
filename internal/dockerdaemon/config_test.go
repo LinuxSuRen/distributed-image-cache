@@ -329,3 +329,9 @@ func TestRestartPlanReportsUnsupportedEnvironmentWithoutDockerCLI(t *testing.T) 
 		t.Fatalf("expected unsupported environment error, plan=%#v err=%v", plan, err)
 	}
 }
+
+func TestDefaultMirrorUsesPort5050(t *testing.T) {
+	if DefaultMirror != "http://127.0.0.1:5050" {
+		t.Fatalf("DefaultMirror=%q, want http://127.0.0.1:5050", DefaultMirror)
+	}
+}
