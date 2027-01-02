@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -613,9 +613,9 @@ func TestRoutingConfigSaveFailureReturnsStableErrorAndLogsDetail(t *testing.T) {
 	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
 
 	var logs strings.Builder
-	originalOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(originalOutput) })
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
 	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://new.example","upstreams":{}}`))
 	request.Header.Set("Authorization", "Bearer secret")

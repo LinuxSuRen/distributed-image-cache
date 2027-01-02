@@ -22,6 +22,7 @@ storage_path: "./data"
 cache_ttl: "10m"
 gc_interval: "30m"
 max_cache_bytes: 10737418240
+log_level: "info"
 node_id: "node-1"
 cluster_id: "edge-a"
 raft_bind: "0.0.0.0:7949"
@@ -46,6 +47,23 @@ peer_timeout: "5s"
 `peer_timeout` 用于限制 peer 健康探测，以及 peer blob 请求的 TCP 连接、TLS 握手和等待 HTTP 响应头的时间，默认值为 `5s`；未配置该项的旧配置文件会自动使用默认值。超时会记为 peer 失败并参与熔断。该超时不会限制已经建立连接后的大 blob 流式传输，避免把正常但较慢的下载误判为失败。健康探测会并发执行，多个无响应的 peer 不会串行累加等待时间。
 
 `upstream` 是未匹配请求使用的默认 Registry。`upstreams` 按缓存请求的 Host 选择上游，键值不带协议，例如 `ghcr-cache.example`。反向代理保留原始 Registry 域名时，也可以设置 `X-Registry-Host`，服务只会在配置映射中选择，不会根据请求头动态访问任意地址。Docker Registry 协议请求本身不会携带“原始上游”字段，因此同一个缓存 Host 无法自动区分多个 Registry。对于 Docker 客户端，请为每个上游配置一个指向缓存节点的 DNS 别名，并在镜像引用中使用该别名，例如 `ghcr-cache.example/org/image:tag`。Docker Hub 的 `registry-mirrors` 仍然走默认 `upstream`。
+
+## 日志
+
+`log_level` 控制服务日志等级，支持 `debug`、`info`、`warn`、`error`，默认 `info`。也可以设置 `IMAGE_CACHE_LOG_LEVEL` 在启动时覆盖配置文件，环境变量优先级更高；覆盖值不会在通过管理 API 保存配置时写回配置文件。修改日志等级需要重启服务。
+
+- `debug`：在 `info` 基础上，为每个请求追加路由、上游 URL、缓存命中状态和 blob 来源（`local`、`manifest-cache`、`peer:<地址>` 或 `upstream`）。
+- `info`：记录启动和配置日志，以及每个收到的请求的摘要（方法、Host、路径、状态码和耗时）。
+- `warn`：只记录 4xx 请求摘要以及 warning/error 日志。
+- `error`：只记录 5xx 请求摘要以及 error 日志。
+
+服务日志使用结构化文本格式写入 stderr。请求日志覆盖 Registry、管理 API、健康检查和 peer 服务，`server` 字段区分 `registry` 与 `peer`；请求中不记录 `Authorization`、Cookie、密码、令牌或查询参数，日志中的上游/peer URL 会移除用户信息、查询参数和 fragment。例如排查缓存命中时可以使用：
+
+```sh
+IMAGE_CACHE_LOG_LEVEL=debug image-cache --config configs/dev.yaml
+```
+
+`log_level` 只影响运行日志，不改变 CLI 子命令的输出或管理 API 响应。
 
 ## 上游 Registry 凭据
 

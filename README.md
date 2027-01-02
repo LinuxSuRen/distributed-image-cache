@@ -62,6 +62,8 @@ http://127.0.0.1:5050/
 curl http://127.0.0.1:5050/v2/
 ```
 
+日志默认使用 `info` 等级输出每个收到的请求摘要；排查缓存命中、路由或 peer 来源时，可设置 `log_level: debug`，或在启动时用 `IMAGE_CACHE_LOG_LEVEL=debug` 覆盖。完整字段和等级说明见 [运行配置](docs/configuration.md#日志)。
+
 默认上游是 `https://registry-1.docker.io`。可以在 `upstreams` 中把缓存 Host 别名映射到多个 Registry，并使用 `upstream_credentials` 为默认上游（key 为 `default`）或每个别名配置上游 Registry 凭据：
 
 ```yaml

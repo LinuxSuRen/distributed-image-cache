@@ -114,3 +114,13 @@ func assertNoTemporaryBlobs(t *testing.T, dir string) {
 		}
 	}
 }
+
+func TestPeerBlobSourceLabelRedactsCredentials(t *testing.T) {
+	source := peerBlobSource{peer: "http://user:password@peer.example:7947"}
+	if got := source.SourceLabel(); got != "peer:http://peer.example:7947" {
+		t.Fatalf("source label=%q", got)
+	}
+	if got := (peerBlobSource{}).SourceLabel(); got != "peer" {
+		t.Fatalf("empty source label=%q", got)
+	}
+}

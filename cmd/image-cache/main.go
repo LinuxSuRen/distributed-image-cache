@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/linuxsuren/distributed-image-cache/internal/cluster"
 	"github.com/linuxsuren/distributed-image-cache/internal/config"
 	"github.com/linuxsuren/distributed-image-cache/internal/dockerdaemon"
+	"github.com/linuxsuren/distributed-image-cache/internal/logging"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
 	"github.com/linuxsuren/distributed-image-cache/internal/registry"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
@@ -79,8 +81,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := run(cfg); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	logger, err := logging.New(cfg.EffectiveLogLevel())
+	if err != nil {
 		log.Fatal(err)
+	}
+	slog.SetDefault(logger)
+	if err := run(cfg); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("image-cache service stopped with error", "error", err)
+		os.Exit(1)
 	}
 }
 
@@ -354,21 +362,23 @@ func run(cfg config.Config) error {
 	if clusterNode != nil {
 		go func() {
 			if err := clusterNode.Start(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("cluster broadcaster: %v", err)
+				slog.Error("cluster broadcaster failed", "error", err)
 			}
 		}()
 		defer clusterNode.Close()
 	}
 
-	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandlerWithRuntime(proxy, clusterNode, blobs, runtimeConfig, proxy, runtimeConfig)}
-	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs, cfg.ClusterToken)}
+	registryHandler := logging.RequestLogger(slog.Default().With("server", "registry"), proxyHandlerWithRuntime(proxy, clusterNode, blobs, runtimeConfig, proxy, runtimeConfig))
+	peerHandler := logging.RequestLogger(slog.Default().With("server", "peer"), p2p.NewServer(blobs, cfg.ClusterToken))
+	proxyServer := &http.Server{Addr: cfg.Listen, Handler: registryHandler}
+	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: peerHandler}
 	errorsCh := make(chan error, 2)
 	go func() {
-		log.Printf("registry proxy listening on %s", cfg.Listen)
+		slog.Info("registry proxy listening", "addr", cfg.Listen)
 		errorsCh <- serveHTTP(proxyServer, cfg.TLSCert, cfg.TLSKey)
 	}()
 	go func() {
-		log.Printf("peer cache listening on %s", cfg.PeerListen)
+		slog.Info("peer cache listening", "addr", cfg.PeerListen)
 		errorsCh <- serveHTTP(peerServer, cfg.TLSCert, cfg.TLSKey)
 	}()
 	go garbageCollector(ctx, blobs, proxy, cfg.MaxCacheBytes, cfg.GCInterval.Duration())
@@ -680,11 +690,11 @@ func routingConfigHandler(w http.ResponseWriter, r *http.Request, runtime *regis
 	if err != nil {
 		var updateErr *routingConfigError
 		if errors.As(err, &updateErr) {
-			log.Printf("update routing config failed: code=%s: %v", updateErr.code, updateErr.cause)
+			slog.ErrorContext(r.Context(), "update routing config failed", "code", updateErr.code, "error", updateErr.cause)
 			writeAPIError(w, updateErr.status, updateErr.code, updateErr.message)
 			return
 		}
-		log.Printf("update routing config failed: %v", err)
+		slog.ErrorContext(r.Context(), "update routing config failed", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "config_update_failed", "配置更新失败，请稍后重试或联系管理员")
 		return
 	}
@@ -887,7 +897,7 @@ func garbageCollector(ctx context.Context, blobs *store.FileStore, proxy *regist
 			return
 		case <-ticker.C:
 			if err := collect(ctx, blobs, proxy, maxBytes, time.Now()); err != nil {
-				log.Printf("cache garbage collection: %v", err)
+				slog.Error("cache garbage collection failed", "error", err)
 			}
 		}
 	}

@@ -180,6 +180,8 @@ Pi 2B 适合做局域网边缘缓存节点。镜像首次回源、多个节点�
 
 ## 可观测性排查
 
+服务日志使用结构化文本格式，默认级别为 `info`，每个收到的请求会记录方法、Host、路径、状态和耗时；设置 `log_level: debug` 或 `IMAGE_CACHE_LOG_LEVEL=debug` 可以进一步查看路由、上游、缓存命中与 blob 来源。完整等级说明和字段边界见 [运行配置](configuration.md#日志)。
+
 值班时可以先回答以下问题：
 
 - 缓存是否有效：查看 `image_cache_blob_hit_ratio`

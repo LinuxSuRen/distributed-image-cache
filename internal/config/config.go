@@ -48,6 +48,7 @@ type Config struct {
 	GCInterval        Duration          `yaml:"gc_interval"`
 	MaxCacheBytes     int64             `yaml:"max_cache_bytes"`
 	NodeID            string            `yaml:"node_id"`
+	LogLevel          string            `yaml:"log_level,omitempty"`
 	ClusterID         string            `yaml:"cluster_id"`
 	RaftBind          string            `yaml:"raft_bind"`
 	RaftAdvertise     string            `yaml:"raft_advertise"`
@@ -254,6 +255,29 @@ func loadBytes(raw []byte, source string) (Config, error) {
 	return cfg, nil
 }
 
+// EffectiveLogLevel returns the log level for runtime logging. The
+// IMAGE_CACHE_LOG_LEVEL environment variable takes precedence over the
+// configuration file. The file value is not overwritten, so saving routing
+// configuration cannot persist an environment-only override.
+func (c Config) EffectiveLogLevel() string {
+	if level := strings.TrimSpace(os.Getenv("IMAGE_CACHE_LOG_LEVEL")); level != "" {
+		return level
+	}
+	if level := strings.TrimSpace(c.LogLevel); level != "" {
+		return level
+	}
+	return "info"
+}
+
+func validLogLevel(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "debug", "info", "warn", "error":
+		return true
+	default:
+		return false
+	}
+}
+
 // PeerTimeoutDuration returns the configured peer timeout. Configurations and
 // tests that construct Config directly without peer_timeout keep the same
 // default as configurations loaded from disk.
@@ -293,6 +317,9 @@ func (c Config) Validate() error {
 		return errors.New("raft_tls_cert and raft_tls_key must be configured together")
 	case c.RaftTLSCert != "" && c.RaftTLSCA == "":
 		return errors.New("raft_tls_ca is required when raft tls is enabled")
+	}
+	if c.LogLevel != "" && !validLogLevel(c.LogLevel) {
+		return fmt.Errorf("log_level %q must be one of debug, info, warn, error", strings.TrimSpace(c.LogLevel))
 	}
 	for domain, endpoint := range c.Upstreams {
 		domain = strings.TrimSpace(domain)

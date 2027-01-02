@@ -9,6 +9,7 @@ storage_path: "./data"
 cache_ttl: "10m"
 gc_interval: "30m"
 max_cache_bytes: 10737418240
+log_level: "info"
 node_id: "dev-node"
 cluster_id: "dev-cluster"
 raft_bind: "127.0.0.1:7949"
