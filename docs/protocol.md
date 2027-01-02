@@ -10,7 +10,9 @@
 - `GET /v2/<repository>/blobs/<digest>`
 - `HEAD /v2/<repository>/blobs/<digest>`
 
-代理会保留上游 `Content-Type` 和 `Docker-Content-Digest`。blob 写入完成后必须通过 `sha256:<hex>` 校验。配置 `upstreams` 后，manifest 和 blob 请求根据缓存 Host 或 `X-Registry-Host` 选择对应 Registry，未匹配请求使用默认 `upstream`。manifest 缓存键包含路由名称，避免不同 Registry 的同名仓库发生串缓存。
+代理会保留上游 `Content-Type` 和 `Docker-Content-Digest`。blob 写入完成后必须通过 `sha256:<hex>` 校验。配置 `upstreams` 后，manifest 和 blob 请求根据缓存 Host 或 `X-Registry-Host` 选择对应 Registry，未匹配请求使用默认 `upstream`。manifest 缓存键包含路由名称、上游 URL、repository、reference 和 `Accept` 请求头；修改默认 `upstream` 或 `upstreams` 后，新旧上游的缓存条目使用不同键，后续请求会立即回源新上游，不需要清空缓存。
+
+manifest 缓存按 `cache_ttl` 过期。后台 GC 会删除过期的 `.body`/`.meta`、不完整条目和写入中断遗留的临时文件。`max_cache_bytes` 同时约束 blob 与 manifest 的总占用：GC 先清理过期 manifest，再按最旧优先回收 blob（最后访问时间）与 manifest（文件修改时间），直到总占用不超过上限。`/api/overview` 的 `cache.bytes` 是 blob 与 manifest 占用之和，`cache.manifest_bytes` 和 `cache.manifest_count` 分别表示 manifest 字节数和条目数。
 
 ## P2P blob 接口
 
@@ -53,7 +55,7 @@ P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置�
 
 - `GET /api/nodes` 返回 Raft 成员、地址、投票角色和当前 Leader 标记
 
-Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。
+Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。`image_cache_bytes` 表示 blob 与 manifest 的总占用，`image_cache_blob_bytes`、`image_cache_manifest_bytes` 和 `image_cache_manifest_count` 提供拆分统计。
 
 - `GET /api/peers` 探测配置的 peer blob 服务，返回健康状态、HTTP 状态码、延迟、自适应选择次数、失败次数、熔断状态和最近一次拉取错误
 - `GET /cache/v1/health` 是节点间的轻量健康探针，也遵循 `cluster_token`

@@ -351,7 +351,7 @@ func run(cfg config.Config) error {
 		log.Printf("peer cache listening on %s", cfg.PeerListen)
 		errorsCh <- serveHTTP(peerServer, cfg.TLSCert, cfg.TLSKey)
 	}()
-	go garbageCollector(ctx, blobs, cfg.MaxCacheBytes, cfg.GCInterval.Duration())
+	go garbageCollector(ctx, blobs, proxy, cfg.MaxCacheBytes, cfg.GCInterval.Duration())
 	if clusterNode != nil {
 		go clusterNode.AutoJoin(ctx, cfg.ControlPeers)
 	}
@@ -547,12 +547,14 @@ type overviewResponse struct {
 }
 
 type cacheOverview struct {
-	Bytes     int64   `json:"bytes"`
-	BlobCount int     `json:"blob_count"`
-	MaxBytes  int64   `json:"max_bytes"`
-	Hits      uint64  `json:"hits"`
-	Misses    uint64  `json:"misses"`
-	HitRate   float64 `json:"hit_rate"`
+	Bytes         int64   `json:"bytes"`
+	BlobCount     int     `json:"blob_count"`
+	ManifestBytes int64   `json:"manifest_bytes"`
+	ManifestCount int     `json:"manifest_count"`
+	MaxBytes      int64   `json:"max_bytes"`
+	Hits          uint64  `json:"hits"`
+	Misses        uint64  `json:"misses"`
+	HitRate       float64 `json:"hit_rate"`
 }
 
 func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.Node, cfg config.Config) {
@@ -590,9 +592,9 @@ func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSto
 		http.Error(w, "cache metrics unavailable", http.StatusInternalServerError)
 		return
 	}
-	var bytes int64
+	var blobBytes int64
 	for _, entry := range entries {
-		bytes += entry.Size
+		blobBytes += entry.Size
 	}
 	state := "standalone"
 	if clusterNode != nil {
@@ -600,10 +602,16 @@ func metricsHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSto
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	stats := registry.BlobStats{}
+	manifestStats := registry.ManifestStats{}
 	if proxy != nil {
 		stats = proxy.Stats()
+		manifestStats, err = proxy.ManifestStats()
+		if err != nil {
+			http.Error(w, "cache metrics unavailable", http.StatusInternalServerError)
+			return
+		}
 	}
-	_, _ = fmt.Fprintf(w, "image_cache_up 1\nimage_cache_blob_count %d\nimage_cache_bytes %d\nimage_cache_blob_hits_total %d\nimage_cache_blob_misses_total %d\nimage_cache_blob_hit_ratio %f\nimage_cache_raft_state{state=%q} 1\n", len(entries), bytes, stats.Hits, stats.Misses, stats.HitRate, state)
+	_, _ = fmt.Fprintf(w, "image_cache_up 1\nimage_cache_blob_count %d\nimage_cache_manifest_count %d\nimage_cache_bytes %d\nimage_cache_blob_bytes %d\nimage_cache_manifest_bytes %d\nimage_cache_blob_hits_total %d\nimage_cache_blob_misses_total %d\nimage_cache_blob_hit_ratio %f\nimage_cache_raft_state{state=%q} 1\n", len(entries), manifestStats.Count, blobBytes+manifestStats.Bytes, blobBytes, manifestStats.Bytes, stats.Hits, stats.Misses, stats.HitRate, state)
 }
 
 type cacheBlobResponse struct {
@@ -681,15 +689,22 @@ func overviewHandler(w http.ResponseWriter, r *http.Request, blobs *store.FileSt
 		writeAPIError(w, http.StatusInternalServerError, "cache_list_failed", "读取缓存状态失败")
 		return
 	}
-	var used int64
+	var blobBytes int64
 	for _, entry := range entries {
-		used += entry.Size
+		blobBytes += entry.Size
 	}
 	stats := registry.BlobStats{}
+	manifestStats := registry.ManifestStats{}
 	if proxy != nil {
 		stats = proxy.Stats()
+		var err error
+		manifestStats, err = proxy.ManifestStats()
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "cache_list_failed", "读取缓存状态失败")
+			return
+		}
 	}
-	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, Upstreams: cfg.Upstreams, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: used, BlobCount: len(entries), MaxBytes: cfg.MaxCacheBytes, Hits: stats.Hits, Misses: stats.Misses, HitRate: stats.HitRate}}
+	response := overviewResponse{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, State: "Standalone", Upstream: cfg.Upstream, Upstreams: cfg.Upstreams, StoragePath: cfg.StoragePath, Cache: cacheOverview{Bytes: blobBytes + manifestStats.Bytes, BlobCount: len(entries), ManifestBytes: manifestStats.Bytes, ManifestCount: manifestStats.Count, MaxBytes: cfg.MaxCacheBytes, Hits: stats.Hits, Misses: stats.Misses, HitRate: stats.HitRate}}
 	if clusterNode != nil {
 		response.State = clusterNode.State()
 		response.Leader = clusterNode.Leader()
@@ -707,7 +722,7 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
-func garbageCollector(ctx context.Context, blobs *store.FileStore, maxBytes int64, interval time.Duration) {
+func garbageCollector(ctx context.Context, blobs *store.FileStore, proxy *registry.Proxy, maxBytes int64, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -715,34 +730,71 @@ func garbageCollector(ctx context.Context, blobs *store.FileStore, maxBytes int6
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := collect(ctx, blobs, maxBytes); err != nil {
+			if err := collect(ctx, blobs, proxy, maxBytes, time.Now()); err != nil {
 				log.Printf("cache garbage collection: %v", err)
 			}
 		}
 	}
 }
 
-func collect(ctx context.Context, blobs *store.FileStore, maxBytes int64) error {
+type cacheCandidate struct {
+	size      int64
+	updatedAt int64
+	blob      string
+	manifest  string
+}
+
+// collect removes expired manifests first, then evicts the oldest blob and
+// manifest files until the combined cache fits maxBytes. Blob timestamps come
+// from their last access (file modification time), while manifest timestamps
+// come from the newest .body/.meta file.
+func collect(ctx context.Context, blobs *store.FileStore, proxy *registry.Proxy, maxBytes int64, now time.Time) error {
+	if proxy != nil {
+		if err := proxy.CleanupExpiredManifests(now); err != nil {
+			return fmt.Errorf("clean manifest cache: %w", err)
+		}
+	}
 	entries, err := blobs.List(ctx)
 	if err != nil {
 		return err
 	}
+	candidates := make([]cacheCandidate, 0, len(entries))
 	var total int64
 	for _, entry := range entries {
+		candidates = append(candidates, cacheCandidate{size: entry.Size, updatedAt: entry.Accessed, blob: entry.Digest})
 		total += entry.Size
+	}
+	if proxy != nil {
+		manifests, err := proxy.ManifestEntries()
+		if err != nil {
+			return fmt.Errorf("list manifest cache: %w", err)
+		}
+		for _, entry := range manifests {
+			candidates = append(candidates, cacheCandidate{size: entry.Size, updatedAt: entry.UpdatedAt.UnixNano(), manifest: entry.Key})
+			total += entry.Size
+		}
 	}
 	if total <= maxBytes {
 		return nil
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Accessed < entries[j].Accessed })
-	for _, entry := range entries {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].updatedAt == candidates[j].updatedAt {
+			return candidates[i].manifest < candidates[j].manifest
+		}
+		return candidates[i].updatedAt < candidates[j].updatedAt
+	})
+	for _, candidate := range candidates {
 		if total <= maxBytes {
 			break
 		}
-		if err := blobs.Remove(ctx, entry.Digest); err != nil {
+		if candidate.manifest != "" {
+			if err := proxy.RemoveManifest(candidate.manifest); err != nil {
+				return fmt.Errorf("evict manifest cache: %w", err)
+			}
+		} else if err := blobs.Remove(ctx, candidate.blob); err != nil {
 			return err
 		}
-		total -= entry.Size
+		total -= candidate.size
 	}
 	return nil
 }
