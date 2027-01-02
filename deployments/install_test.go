@@ -64,7 +64,10 @@ func TestConfigPathParsing(t *testing.T) {
 			wantFailure: true,
 		},
 	}
-	library := filepath.Join(".", "systemd-paths.sh")
+	library, err := filepath.Abs("systemd-paths.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			config := filepath.Join(t.TempDir(), "config.yaml")
@@ -102,7 +105,11 @@ func TestRenderSystemdDropinIncludesEscapedRuntimePaths(t *testing.T) {
 	script := `. "$1"
 render_systemd_dropin "/mnt/cache drive/data%1" "/mnt/cache drive/raft" "/etc/image-cache" "/var/lib/image-cache"
 `
-	output, err := exec.Command(sh, "-c", script, "sh", filepath.Join(".", "systemd-paths.sh")).CombinedOutput()
+	library, err := filepath.Abs("systemd-paths.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command(sh, "-c", script, "sh", library).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
@@ -124,7 +131,11 @@ func TestRenderSystemdDropinRejectsUnsafePaths(t *testing.T) {
 	script := `. "$1"
 render_systemd_dropin "/var/lib/image-cache" "/var/lib/image-cache/raft" "/etc/image-cache:bad" "/var/lib/image-cache"
 `
-	output, err := exec.Command(sh, "-c", script, "sh", filepath.Join(".", "systemd-paths.sh")).CombinedOutput()
+	library, err := filepath.Abs("systemd-paths.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command(sh, "-c", script, "sh", library).CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected colon path to be rejected: %s", output)
 	}
