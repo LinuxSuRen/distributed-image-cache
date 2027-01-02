@@ -4,6 +4,7 @@
   let timer
   let controller
   let saveController
+  let configDirty = false
 
   const api = async (path, signal, options = {}) => {
     try {
@@ -29,6 +30,7 @@
 
   const text = (selector, value) => { document.querySelector(selector).textContent = value || '--' }
   const renderConfig = (data) => {
+    if (configDirty) return
     const upstream = document.querySelector('#configUpstream')
     if (document.activeElement !== upstream) upstream.value = data?.upstream || ''
     const textarea = document.querySelector('#configUpstreams')
@@ -51,6 +53,7 @@
     saveConfigButton.disabled = true; text('#configMessage', '保存中')
     try {
       const data = await api('/api/config', saveController.signal, { method: 'PUT', headers: { Authorization: `Bearer ${document.querySelector('#configAdminToken').value}` }, body: JSON.stringify({ upstream: document.querySelector('#configUpstream').value.trim(), upstreams }) })
+      configDirty = false
       renderConfig(data); text('#configMessage', '已保存并立即生效')
     } catch (error) { text('#configMessage', error.name === 'AbortError' ? '保存超时，请重试' : error.message) } finally { clearTimeout(timeout); saveConfigButton.disabled = false; saveController = null }
   }
@@ -146,6 +149,8 @@
   const stop = () => { clearInterval(timer); if (controller) controller.abort(); if (saveController) saveController.abort() }
   refreshButton.addEventListener('click', load)
   saveConfigButton.addEventListener('click', saveConfig)
+  document.querySelector('#configUpstream').addEventListener('input', () => { configDirty = true })
+  document.querySelector('#configUpstreams').addEventListener('input', () => { configDirty = true })
   window.addEventListener('beforeunload', stop, { once: true })
   start()
 })()
