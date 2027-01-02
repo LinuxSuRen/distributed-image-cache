@@ -4,6 +4,7 @@
 
 - systemd 安装脚本根据 `storage_path`、`raft_data_dir` 和配置目录生成 `ReadWritePaths` drop-in，并授予配置目录受控写权限
 - 管理台保存配置失败时只返回稳定错误码和可读提示，内部路径等细节写入服务日志
+- 修复 `/api/peers` 变慢时管理台停在“连接中”的问题，各区块独立超时并展示降级错误
 - 新增 `image-cache docker probe` 只读检查 Docker mirror 健康状态
 - 管理台新增受保护的上游 Registry 配置表单
 - 配置保存后原子写入文件并立即替换运行中的 Registry 路由
