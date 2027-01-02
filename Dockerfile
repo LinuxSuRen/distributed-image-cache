@@ -17,8 +17,9 @@ RUN set -eux; \
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates && addgroup -S imagecache && adduser -S -G imagecache imagecache
 COPY --from=builder /out/image-cache /usr/local/bin/image-cache
-COPY configs/dev.yaml /etc/image-cache/config.yaml
-RUN mkdir -p /var/lib/image-cache && chown -R imagecache:imagecache /var/lib/image-cache
+COPY configs/container.yaml /etc/image-cache/config.yaml
+RUN chmod 0644 /etc/image-cache/config.yaml && mkdir -p /var/lib/image-cache && chown -R imagecache:imagecache /var/lib/image-cache
+WORKDIR /var/lib/image-cache
 USER imagecache
 EXPOSE 5000 7947 7948 7949
 VOLUME ["/var/lib/image-cache"]

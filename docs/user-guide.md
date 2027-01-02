@@ -25,7 +25,19 @@ docker run --rm \
   ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
 ```
 
-容器部署时应提供自己的配置文件和上游 Registry 凭据，生产环境应使用 HTTPS。
+镜像内置容器配置 `configs/container.yaml`：服务监听 `0.0.0.0:5000` 和 `0.0.0.0:7947`，`storage_path` 与 `raft_data_dir` 位于 `/var/lib/image-cache`，上面的命名卷会持久化缓存和 Raft 数据，端口发布后可直接从宿主机访问。容器以非 root 用户 `imagecache` 运行。
+
+需要自定义上游、节点身份或集群配置时，挂载自己的配置文件覆盖 `/etc/image-cache/config.yaml`：
+
+```sh
+docker run --rm \
+  -p 5000:5000 -p 7947:7947 -p 7948:7948/udp -p 7949:7949 \
+  -v image-cache-data:/var/lib/image-cache \
+  -v "$PWD/config.yaml:/etc/image-cache/config.yaml:ro" \
+  ghcr.io/linuxsuren/distributed-image-cache:v0.0.1
+```
+
+默认容器配置是单节点模式，Raft 只监听容器回环地址。多节点容器部署时，需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 设为其他节点可访问的地址。生产环境应提供自己的配置文件和上游 Registry 凭据，并使用 HTTPS。
 
 ## 2. 配置 Docker mirror
 

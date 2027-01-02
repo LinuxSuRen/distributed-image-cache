@@ -40,6 +40,10 @@ peer_timeout: "5s"
 
 在 systemd 安装方式下，`deployments/install.sh` 会读取 `storage_path` 和 `raft_data_dir` 并生成可写路径 drop-in。修改这两个值后需要重新运行安装脚本，仅修改 YAML 不会放开 `ProtectSystem=strict` 的只读沙箱。详见 [部署与自动运维](operations.md#systemd-安装与可写路径)。
 
+## 容器配置
+
+容器镜像使用仓库中的 `configs/container.yaml`：`listen: "0.0.0.0:5000"`、`peer_listen: "0.0.0.0:7947"`，`storage_path` 和 `raft_data_dir` 分别指向 `/var/lib/image-cache` 与 `/var/lib/image-cache/raft`，配合镜像声明的 `/var/lib/image-cache` 卷持久化。默认配置是单节点模式，`raft_bind` 与 `raft_advertise` 保持 `127.0.0.1:7949`。多节点部署需要提供自定义配置，设置唯一的 `node_id`、`cluster_id`、`control_peers` 和 `peers`，并把 `raft_bind` 与 `raft_advertise` 改成其他节点可访问的地址。该配置只影响容器镜像启动，不改变二进制默认使用的 `configs/dev.yaml` 或内置单节点开发配置。
+
 ## Raspberry Pi 2B 配置
 
 仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。
