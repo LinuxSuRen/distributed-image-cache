@@ -67,7 +67,7 @@ peer_timeout: "5s"
 
 ## Raspberry Pi 2B 配置
 
-仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。
+仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。`raft_bind` 可以保持 `0.0.0.0:7949` 监听所有网卡，Raft transport 会使用 `raft_advertise` 作为对外地址；未配置 `raft_advertise` 时回退到 bind 地址。
 
 ## 管理操作令牌
 

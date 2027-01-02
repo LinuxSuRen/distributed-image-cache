@@ -29,11 +29,12 @@ type Client struct {
 }
 
 func NewClient(baseURL string) (*Client, error) {
-	parsed, err := url.Parse(strings.TrimRight(baseURL, "/"))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	normalized := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return nil, fmt.Errorf("invalid upstream URL %q", baseURL)
 	}
-	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 10 * time.Minute}}, nil
+	return &Client{baseURL: normalized, http: &http.Client{Timeout: 10 * time.Minute}}, nil
 }
 
 // SetCredentials configures the HTTP Basic credentials sent to the upstream

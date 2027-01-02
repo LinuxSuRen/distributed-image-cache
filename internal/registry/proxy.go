@@ -66,14 +66,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	marker := "/manifests/"
-	if i := strings.Index(path, marker); i >= 0 {
-		p.serveManifest(w, r, path[:i], strings.TrimPrefix(path[i+len(marker):], "/"))
+	// Repository names may contain "manifests" and "blobs" as path segments,
+	// while manifest references (tags or digests) and blob digests never
+	// contain "/". The separator is therefore the last occurrence; if both
+	// markers occur, the one closest to the end of the path wins.
+	const (
+		manifestMarker = "/manifests/"
+		blobMarker     = "/blobs/"
+	)
+	manifestIndex := strings.LastIndex(path, manifestMarker)
+	blobIndex := strings.LastIndex(path, blobMarker)
+	if manifestIndex >= 0 && manifestIndex > blobIndex {
+		p.serveManifest(w, r, path[:manifestIndex], strings.TrimPrefix(path[manifestIndex+len(manifestMarker):], "/"))
 		return
 	}
-	marker = "/blobs/"
-	if i := strings.Index(path, marker); i >= 0 {
-		p.serveBlob(w, r, path[:i], strings.TrimPrefix(path[i+len(marker):], "/"))
+	if blobIndex >= 0 {
+		p.serveBlob(w, r, path[:blobIndex], strings.TrimPrefix(path[blobIndex+len(blobMarker):], "/"))
 		return
 	}
 	http.NotFound(w, r)
