@@ -128,6 +128,7 @@ Pi 2B 适合做局域网边缘缓存节点。镜像首次回源、多个节点�
 
 - 缓存是否有效：查看 `image_cache_blob_hit_ratio`
 - 回源是否增加：查看 `image_cache_blob_misses_total`
+- 缓存容量与回收：查看 `image_cache_bytes`、`image_cache_manifest_bytes` 和 `/api/overview` 的 `cache.bytes`、`cache.manifest_count`
 - 集群是否稳定：查看 `image_cache_raft_state` 和 `/api/nodes`
 
 管理台会同时显示命中率和最近访问的 blob。

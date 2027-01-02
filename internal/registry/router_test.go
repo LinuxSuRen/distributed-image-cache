@@ -61,15 +61,21 @@ func TestProxySeparatesManifestCacheByUpstreamRoute(t *testing.T) {
 	defer defaultServer.Close()
 	routeServer := makeUpstream(`{"source":"route"}`)
 	defer routeServer.Close()
+	otherServer := makeUpstream(`{"source":"other"}`)
+	defer otherServer.Close()
 	defaultClient, _ := NewClient(defaultServer.URL)
 	routeClient, _ := NewClient(routeServer.URL)
+	otherClient, _ := NewClient(otherServer.URL)
 	fs, err := store.NewFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	resolver, err := NewResolver(
 		Route{Name: "default", Client: defaultClient, Source: &testSource{}},
-		map[string]Route{"ghcr-cache.example": {Client: routeClient, Source: &testSource{}}},
+		map[string]Route{
+			"ghcr-cache.example": {Client: routeClient, Source: &testSource{}},
+			"quay-cache.example": {Client: otherClient, Source: &testSource{}},
+		},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +111,9 @@ func TestProxySeparatesManifestCacheByUpstreamRoute(t *testing.T) {
 	}
 	if got := request("ghcr-cache.example"); got != `{"source":"route"}` {
 		t.Fatalf("route body %q", got)
+	}
+	if got := request("quay-cache.example"); got != `{"source":"other"}` {
+		t.Fatalf("other route body %q", got)
 	}
 }
 
