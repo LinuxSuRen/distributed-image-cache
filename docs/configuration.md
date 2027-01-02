@@ -55,6 +55,8 @@ admin_token: "change-me"
 export IMAGE_CACHE_ADMIN_TOKEN='strong-random-token'
 ```
 
+通过 `PUT /api/config` 保存上游配置时，只由环境变量注入的 `admin_token` / `cluster_token` 不会写回配置文件；如果配置文件原本已有令牌，会保留文件中的原值，不会用环境变量覆盖后的值替换。若保存后的文件仍包含任一令牌，文件权限会被收紧为 `0600`；不包含令牌时保留原有权限，新文件默认为 `0644`。因此，生产环境推荐只通过环境变量注入令牌，不要将明文令牌提交到版本库。
+
 管理 API 使用 `Authorization: Bearer <token>` 或 `X-Admin-Token`。令牌不会写入日志，也不会由前端自动保存。
 
 ## 节点访问保护和 HTTPS

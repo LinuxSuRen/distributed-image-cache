@@ -58,15 +58,25 @@ type Config struct {
 	BroadcastInterval Duration          `yaml:"broadcast_interval"`
 	Peers             []string          `yaml:"peers"`
 	PeerTimeout       Duration          `yaml:"peer_timeout"`
-	AdminToken        string            `yaml:"admin_token"`
+	AdminToken        string            `yaml:"admin_token,omitempty"`
 	EnableAdminOps    bool              `yaml:"enable_admin_operations"`
-	ClusterToken      string            `yaml:"cluster_token"`
+	ClusterToken      string            `yaml:"cluster_token,omitempty"`
 	TLSCert           string            `yaml:"tls_cert"`
 	TLSKey            string            `yaml:"tls_key"`
 	RaftTLSCert       string            `yaml:"raft_tls_cert"`
 	RaftTLSKey        string            `yaml:"raft_tls_key"`
 	RaftTLSCA         string            `yaml:"raft_tls_ca"`
 	ConfigPath        string            `yaml:"-"`
+
+	// The unexported fields record where the tokens came from. Runtime tokens
+	// may be overridden by IMAGE_CACHE_ADMIN_TOKEN or
+	// IMAGE_CACHE_CLUSTER_TOKEN, but Save must write back the values that were
+	// in the file instead of persisting environment-only secrets. They are
+	// unexported so neither YAML marshaling nor callers can leak them.
+	adminTokenInFile    string
+	adminTokenFromEnv   bool
+	clusterTokenInFile  string
+	clusterTokenFromEnv bool
 }
 
 func Load(path string) (Config, error) {
@@ -116,11 +126,22 @@ func LoadDefault() (Config, error) { return loadBytes(embeddedDefault, "embedded
 
 // Save atomically persists the configuration used by the running process.
 // ConfigPath is intentionally excluded from YAML so the file stays portable.
+// Tokens injected only by environment variables are kept in memory and are
+// never written to disk; tokens originally present in the file keep their
+// file value. A persisted file that still contains tokens is restricted to
+// mode 0600.
 func Save(path string, cfg Config) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("config path is required")
 	}
-	raw, err := yaml.Marshal(cfg)
+	persisted := cfg
+	if persisted.adminTokenFromEnv {
+		persisted.AdminToken = persisted.adminTokenInFile
+	}
+	if persisted.clusterTokenFromEnv {
+		persisted.ClusterToken = persisted.clusterTokenInFile
+	}
+	raw, err := yaml.Marshal(persisted)
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}
@@ -131,6 +152,9 @@ func Save(path string, cfg Config) error {
 	mode := os.FileMode(0o644)
 	if info, statErr := os.Stat(path); statErr == nil {
 		mode = info.Mode().Perm()
+	}
+	if persisted.AdminToken != "" || persisted.ClusterToken != "" {
+		mode = 0o600
 	}
 	temporary, err := os.CreateTemp(directory, ".image-cache-config-*")
 	if err != nil {
@@ -177,6 +201,8 @@ func (m *Manager) Replace(cfg Config) {
 }
 
 func cloneConfig(cfg Config) Config {
+	// The token provenance fields are plain values, so the value receiver copy
+	// keeps them together with the runtime configuration returned by Current.
 	cfg.Upstreams = cloneStringMap(cfg.Upstreams)
 	cfg.ControlPeers = append([]string(nil), cfg.ControlPeers...)
 	cfg.Peers = append([]string(nil), cfg.Peers...)
@@ -204,10 +230,14 @@ func loadBytes(raw []byte, source string) (Config, error) {
 		return Config{}, fmt.Errorf("decode config %s: %w", source, err)
 	}
 	if token := os.Getenv("IMAGE_CACHE_ADMIN_TOKEN"); token != "" {
+		cfg.adminTokenInFile = cfg.AdminToken
 		cfg.AdminToken = token
+		cfg.adminTokenFromEnv = true
 	}
 	if token := os.Getenv("IMAGE_CACHE_CLUSTER_TOKEN"); token != "" {
+		cfg.clusterTokenInFile = cfg.ClusterToken
 		cfg.ClusterToken = token
+		cfg.clusterTokenFromEnv = true
 	}
 	if cfg.PeerTimeout.Duration() == 0 {
 		cfg.PeerTimeout = Duration(DefaultPeerTimeout)
