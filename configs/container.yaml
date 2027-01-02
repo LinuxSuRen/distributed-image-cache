@@ -10,6 +10,7 @@ storage_path: "/var/lib/image-cache"
 cache_ttl: "10m"
 gc_interval: "30m"
 max_cache_bytes: 10737418240
+log_level: "info"
 node_id: "container-node"
 cluster_id: "container-cluster"
 raft_bind: "127.0.0.1:7949"

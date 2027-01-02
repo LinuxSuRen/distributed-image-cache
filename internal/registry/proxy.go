@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/linuxsuren/distributed-image-cache/internal/logging"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 	"github.com/linuxsuren/distributed-image-cache/pkg/provider"
 )
@@ -93,12 +94,17 @@ func (p *Proxy) serveManifest(w http.ResponseWriter, r *http.Request, repository
 		return
 	}
 	route := p.resolver.Resolve(r)
+	noteRouteDetails(r.Context(), route)
 	key := manifestCacheKey(route, repository, reference, r.Header.Get("Accept"))
 	cached, contentType, digest, ok := p.readManifest(key)
 	if ok {
+		logging.Note(r.Context(), logging.DetailCache, "hit")
+		logging.Note(r.Context(), logging.DetailSource, "manifest-cache")
 		writeManifest(w, cached, contentType, digest, r.Method == http.MethodHead)
 		return
 	}
+	logging.Note(r.Context(), logging.DetailCache, "miss")
+	logging.Note(r.Context(), logging.DetailSource, "upstream")
 	response, err := route.Client.FetchManifest(r.Context(), repository, reference, r.Header.Get("Accept"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -126,12 +132,16 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 		return
 	}
 	route := p.resolver.Resolve(r)
+	noteRouteDetails(r.Context(), route)
 	reader, err := p.blobs.Open(r.Context(), digest)
 	if err == nil {
 		atomic.AddUint64(&p.hits, 1)
+		logging.Note(r.Context(), logging.DetailCache, "hit")
+		logging.Note(r.Context(), logging.DetailSource, "local")
 	}
 	if err != nil {
 		atomic.AddUint64(&p.misses, 1)
+		logging.Note(r.Context(), logging.DetailCache, "miss")
 		reader, err = p.fetchBlobFromSources(r.Context(), route.Source, repository, digest)
 	}
 	if err != nil {
@@ -152,6 +162,30 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 		return
 	}
 	_, _ = io.Copy(w, reader)
+}
+
+func noteRouteDetails(ctx context.Context, route Route) {
+	if route.Name != "" {
+		logging.Note(ctx, logging.DetailRoute, route.Name)
+	}
+	if route.Client != nil {
+		if upstream := logging.RedactURL(route.Client.BaseURL()); upstream != "" {
+			logging.Note(ctx, logging.DetailUpstream, upstream)
+		}
+	}
+}
+
+type blobSourceLabeler interface {
+	SourceLabel() string
+}
+
+func blobSourceLabel(source BlobSource) string {
+	if labeler, ok := source.(blobSourceLabeler); ok {
+		if label := strings.TrimSpace(labeler.SourceLabel()); label != "" {
+			return label
+		}
+	}
+	return "source"
 }
 
 // fetchBlobFromSources tries every candidate source and includes the local CAS
@@ -177,11 +211,13 @@ func (p *Proxy) fetchBlobFromSources(ctx context.Context, source BlobSource, rep
 			lastErr = err
 			continue
 		}
+		logging.Note(ctx, logging.DetailSource, blobSourceLabel(candidate))
 		return reader, nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no blob source available")
 	}
+	logging.Note(ctx, logging.DetailSource, "none")
 	return nil, lastErr
 }
 

@@ -9,6 +9,7 @@ storage_path: "/var/lib/image-cache"
 cache_ttl: "10m"
 gc_interval: "15m"
 max_cache_bytes: 5368709120
+log_level: "info"
 node_id: "pi2b-node-1"
 cluster_id: "edge-cluster"
 raft_bind: "0.0.0.0:7949"

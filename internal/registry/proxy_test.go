@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linuxsuren/distributed-image-cache/internal/logging"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
@@ -97,6 +99,101 @@ func TestProxyCachesManifestAndBlob(t *testing.T) {
 	stats := proxy.Stats()
 	if stats.Hits != 1 || stats.Misses != 1 || stats.HitRate != 0.5 {
 		t.Fatalf("unexpected blob stats %#v", stats)
+	}
+}
+
+func TestProxyRequestLoggingIncludesCacheAndSourceDetails(t *testing.T) {
+	const manifestBody = `{"schemaVersion":2}`
+	digest := "sha256:" + "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			w.Header().Set("Docker-Content-Digest", digest)
+			_, _ = w.Write([]byte(manifestBody))
+		case strings.HasSuffix(r.URL.Path, "/blobs/"+digest):
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("hello"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	client, err := NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := Route{Name: "default", Client: client, Source: UpstreamSource{Client: client}}
+	resolver, err := NewResolver(route, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxyWithResolver(blobs, resolver, t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	server := httptest.NewServer(logging.RequestLogger(logger, proxy))
+	defer server.Close()
+
+	for _, path := range []string{
+		"/v2/library/test/manifests/latest",
+		"/v2/library/test/manifests/latest",
+	} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d", path, response.StatusCode)
+		}
+	}
+	output := logs.String()
+	for _, want := range []string{
+		"route=default",
+		"upstream=" + upstream.URL,
+		"cache=miss",
+		"cache=hit",
+		"source=manifest-cache",
+		"source=upstream",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("manifest request log missing %q:\n%s", want, output)
+		}
+	}
+
+	logs.Reset()
+	for _, path := range []string{
+		"/v2/library/test/blobs/" + digest,
+		"/v2/library/test/blobs/" + digest,
+	} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d", path, response.StatusCode)
+		}
+	}
+	output = logs.String()
+	for _, want := range []string{
+		"route=default",
+		"upstream=" + upstream.URL,
+		"cache=miss",
+		"cache=hit",
+		"source=upstream",
+		"source=local",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("blob request log missing %q:\n%s", want, output)
+		}
 	}
 }
 

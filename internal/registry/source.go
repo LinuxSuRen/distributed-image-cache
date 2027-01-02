@@ -8,6 +8,9 @@ import (
 
 type UpstreamSource struct{ Client *Client }
 
+// SourceLabel identifies the source in debug request logs.
+func (s UpstreamSource) SourceLabel() string { return "upstream" }
+
 func (s UpstreamSource) FetchBlob(ctx context.Context, repository, digest string) (io.ReadCloser, error) {
 	response, err := s.Client.FetchBlob(ctx, repository, digest)
 	if err != nil {

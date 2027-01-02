@@ -169,4 +169,6 @@ curl http://127.0.0.1:5000/cluster/status
 ./image-cache version
 ```
 
+请求日志默认位于 `info` 等级：每次收到的请求都会记录方法、Host、路径、状态和耗时；需要查看缓存命中、路由和 blob 来源时，把 `log_level` 设为 `debug`，或在启动时使用 `IMAGE_CACHE_LOG_LEVEL=debug`。完整说明见 [运行配置](configuration.md#日志)。
+
 管理台的节点列表来自 Raft 配置。单节点模式会显示本机节点，多节点模式会显示当前已加入的 voter 和 Leader。

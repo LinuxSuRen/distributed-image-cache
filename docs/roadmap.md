@@ -14,7 +14,7 @@ v0.0.14 在 v0.0.13 的基础上增加了按缓存 Host 选择不同上游 Regis
 | 集群 | Raft、持久化状态、自动 join、Leader UDP 广播，重启幂等恢复 | 还没有成员认证、网络分区策略和状态重建工具 |
 | 管理台 | 内置只读概览、缓存容量、Leader 状态、缓存条目 CLI 查询和受保护删除 | 还没有节点操作、跨节点缓存转移、配置编辑、任务和审计页面 |
 | 运维 | systemd、健康检查、GC、CLI Docker 配置、Pi 2B 构建 | 还没有签名升级、回滚、备份恢复和安装前检查 |
-| 观测 | 基础 metrics、日志 | 已增加 blob 命中率、命中/未命中计数和 Raft 状态指标，仍缺少结构化日志、告警和追踪 |
+| 观测 | 结构化分级日志、基础 metrics | 已增加 `log_level`（debug/info/warn/error）、请求摘要、debug 缓存/路由/来源细节、blob 命中率、命中/未命中计数和 Raft 状态指标，仍缺少告警和追踪 |
 
 ## 后续里程碑
 
@@ -25,7 +25,7 @@ v0.0.14 在 v0.0.13 的基础上增加了按缓存 Host 选择不同上游 Regis
 - 管理 API 认证和只读/管理员权限（已支持管理令牌）
 - 配置校验、磁盘预检查和安全默认值（已支持 peer token、join token 和可选 HTTPS）
 - 上游 Registry 凭据（已支持 `upstream_credentials` 的 `default`/别名 key、`password_env`/`password_file`，以及 Basic 与 Docker Hub Bearer token 认证；仍不支持 OAuth 刷新和运行时 API 编辑凭据）
-- 结构化日志和完整 Prometheus 指标
+- 结构化分级日志（已支持请求摘要、debug 缓存/路由/来源细节）和完整 Prometheus 指标
 - Docker mirror CLI 配置和安装流程复用（已支持）
 
 验收标准是未经授权的节点不能加入，管理 API 不再默认暴露写操作。

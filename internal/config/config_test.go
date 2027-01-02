@@ -342,6 +342,55 @@ func TestSaveWithoutTokensKeepsDefaultMode(t *testing.T) {
 	}
 }
 
+func TestValidateLogLevel(t *testing.T) {
+	for _, level := range []string{"", "debug", "info", "warn", "error", " INFO "} {
+		cfg := testConfig()
+		cfg.LogLevel = level
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("log_level %q should be accepted: %v", level, err)
+		}
+	}
+	cfg := testConfig()
+	cfg.LogLevel = "verbose"
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "log_level") {
+		t.Fatalf("expected invalid log_level error, got %v", err)
+	}
+}
+
+func TestEffectiveLogLevelUsesEnvironmentOverride(t *testing.T) {
+	t.Setenv("IMAGE_CACHE_LOG_LEVEL", "")
+	cfg := testConfig()
+	if got := cfg.EffectiveLogLevel(); got != "info" {
+		t.Fatalf("default effective level=%q, want info", got)
+	}
+	cfg.LogLevel = "warn"
+	if got := cfg.EffectiveLogLevel(); got != "warn" {
+		t.Fatalf("file effective level=%q, want warn", got)
+	}
+	t.Setenv("IMAGE_CACHE_LOG_LEVEL", " debug ")
+	if got := cfg.EffectiveLogLevel(); got != "debug" {
+		t.Fatalf("env effective level=%q, want debug", got)
+	}
+}
+
+func TestSaveDoesNotPersistEnvironmentLogLevel(t *testing.T) {
+	t.Setenv("IMAGE_CACHE_LOG_LEVEL", "debug")
+	cfg := testConfig()
+	cfg.LogLevel = "warn"
+	path := t.TempDir() + "/config.yaml"
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.LogLevel != "warn" {
+		t.Fatalf("persisted log_level=%q, want file value warn", loaded.LogLevel)
+	}
+}
+
 func testConfig() Config {
 	return Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100}
 }

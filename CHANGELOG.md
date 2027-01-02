@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `log_level`（`debug`/`info`/`warn`/`error`，默认 `info`）和 `IMAGE_CACHE_LOG_LEVEL` 环境变量覆盖；服务日志改为结构化分级输出
+- 新增结构化请求日志：每次收到请求记录方法、Host、路径、状态和耗时，`debug` 级别追加路由、上游、缓存命中与 blob 来源；4xx/5xx 分别按 warn/error 记录
 - 新增 `upstream_credentials` 上游 Registry 凭据配置，支持 `default` 与 `upstreams` 别名 key，以及 `password_env`/`password_file` 运行时解析；内联密码保存时保留并将配置文件权限收紧为 `0600`
 - Registry 客户端支持 `WWW-Authenticate: Basic` 重试和 Docker Hub 风格 Bearer token endpoint 的 Basic 认证；401 只重试一次
 - 凭据只在运行时解析，不写入日志、配置文件或 `/api/config` 响应；缺失或无效凭据会在启动或路由配置落盘前报错

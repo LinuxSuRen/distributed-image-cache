@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linuxsuren/distributed-image-cache/internal/logging"
 	"github.com/linuxsuren/distributed-image-cache/pkg/provider"
 )
 
@@ -165,6 +166,16 @@ type peerBlobSource struct {
 	source     *Source
 	repository string
 	peer       string
+}
+
+// SourceLabel reports the selected peer in debug request logs without leaking
+// credentials that might be embedded in the configured peer URL.
+func (p peerBlobSource) SourceLabel() string {
+	endpoint := logging.RedactURL(p.peer)
+	if endpoint == "" {
+		return "peer"
+	}
+	return "peer:" + endpoint
 }
 
 func (p peerBlobSource) FetchBlob(ctx context.Context, _ string, digest string) (io.ReadCloser, error) {
