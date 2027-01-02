@@ -3,6 +3,8 @@ package registry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -94,6 +97,161 @@ func TestProxyCachesManifestAndBlob(t *testing.T) {
 	stats := proxy.Stats()
 	if stats.Hits != 1 || stats.Misses != 1 || stats.HitRate != 0.5 {
 		t.Fatalf("unexpected blob stats %#v", stats)
+	}
+}
+
+func TestProxyResolvesRepositoriesContainingRouteSegments(t *testing.T) {
+	const manifestBody = `{"schemaVersion":2}`
+	const manifestDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	type object struct {
+		body        string
+		contentType string
+		digest      string
+	}
+	expected := map[string]object{}
+	for _, repository := range []string{
+		"org/manifests/app",
+		"org/manifests/blobs/app",
+		"org/blobs/manifests/app",
+	} {
+		for _, reference := range []string{"v1", manifestDigest} {
+			expected["/v2/"+repository+"/manifests/"+reference] = object{
+				body:        manifestBody,
+				contentType: "application/vnd.oci.image.manifest.v1+json",
+				digest:      manifestDigest,
+			}
+		}
+	}
+	for _, repository := range []string{
+		"org/blobs/app",
+		"org/manifests/blobs/app",
+		"org/blobs/manifests/app",
+	} {
+		blob := "blob for " + repository
+		sum := sha256.Sum256([]byte(blob))
+		digest := "sha256:" + hex.EncodeToString(sum[:])
+		expected["/v2/"+repository+"/blobs/"+digest] = object{
+			body:        blob,
+			contentType: "application/octet-stream",
+			digest:      digest,
+		}
+	}
+
+	var mu sync.Mutex
+	upstreamRequests := map[string]int{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		upstreamRequests[r.URL.Path]++
+		mu.Unlock()
+		entry, ok := expected[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", entry.contentType)
+		w.Header().Set("Docker-Content-Digest", entry.digest)
+		_, _ = io.WriteString(w, entry.body)
+	}))
+	defer upstream.Close()
+
+	client, err := NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(fs, client, UpstreamSource{Client: client}, t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+
+	for path, entry := range expected {
+		for attempt := 1; attempt <= 2; attempt++ {
+			response, err := http.Get(server.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, readErr := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if response.StatusCode != http.StatusOK || string(body) != entry.body {
+				t.Fatalf("request %s attempt %d: status=%s body=%q, want %q", path, attempt, response.Status, body, entry.body)
+			}
+			if got := response.Header.Get("Content-Type"); got != entry.contentType {
+				t.Fatalf("request %s attempt %d: content type=%q, want %q", path, attempt, got, entry.contentType)
+			}
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for path := range expected {
+		if got := upstreamRequests[path]; got != 1 {
+			t.Errorf("upstream requests for %s = %d, want 1", path, got)
+		}
+	}
+	if len(upstreamRequests) != len(expected) {
+		t.Errorf("upstream received %d distinct paths, want %d: %v", len(upstreamRequests), len(expected), upstreamRequests)
+	}
+}
+
+func TestProxyPreservesRegistryPathRouting(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	defer upstream.Close()
+	client, err := NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(fs, client, UpstreamSource{Client: client}, t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+
+	for _, path := range []string{"/v2/", "/v2"} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%s, want %d", path, response.Status, http.StatusOK)
+		}
+		if got := response.Header.Get("Docker-Distribution-API-Version"); got != "registry/2.0" {
+			t.Fatalf("GET %s API version=%q", path, got)
+		}
+	}
+
+	for _, testCase := range []struct {
+		path string
+		want int
+	}{
+		{path: "/v2/library/test", want: http.StatusNotFound},
+		{path: "/v2/org/manifests", want: http.StatusNotFound},
+		{path: "/v2/library/test/_catalog", want: http.StatusNotFound},
+		{path: "/v2/org/manifests/app/manifests/", want: http.StatusBadRequest},
+		{path: "/v2/org/manifests/app/blobs/sha256:" + strings.Repeat("z", 64), want: http.StatusBadRequest},
+		{path: "/v2/org/blobs/app/blobs/not-a-digest", want: http.StatusBadRequest},
+	} {
+		response, err := http.Get(server.URL + testCase.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != testCase.want {
+			t.Errorf("GET %s status=%s, want %d", testCase.path, response.Status, testCase.want)
+		}
 	}
 }
 
