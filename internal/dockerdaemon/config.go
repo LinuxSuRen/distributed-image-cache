@@ -16,8 +16,29 @@ import (
 	"time"
 )
 
-const DefaultConfigPath = "/etc/docker/daemon.json"
+const LinuxDefaultConfigPath = "/etc/docker/daemon.json"
 const DefaultMirror = "http://127.0.0.1:5000"
+
+// DefaultConfigPath returns Docker's daemon config path for goos. Linux uses
+// the system-wide location, while Docker Desktop on macOS and Windows stores
+// its configuration under the user's home directory.
+func DefaultConfigPath(goos string) (string, error) {
+	return defaultConfigPath(goos, os.UserHomeDir)
+}
+
+func defaultConfigPath(goos string, userHomeDir func() (string, error)) (string, error) {
+	if goos != "darwin" && goos != "windows" {
+		return LinuxDefaultConfigPath, nil
+	}
+	home, err := userHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user home directory for Docker daemon config: %w", err)
+	}
+	if strings.TrimSpace(home) == "" {
+		return "", errors.New("resolve user home directory for Docker daemon config: empty home directory")
+	}
+	return filepath.Join(home, ".docker", "daemon.json"), nil
+}
 
 type ConfigureResult struct {
 	Path    string
@@ -26,20 +47,28 @@ type ConfigureResult struct {
 }
 
 type ProbeResult struct {
-	Path      string
-	Mirror    string
-	HealthURL string
-	Reachable bool
-	Error     string
-	Warning   string
+	Path         string
+	Mirror       string
+	HealthURL    string
+	Reachable    bool
+	Skipped      bool
+	Verification string
+	Error        string
+	Warning      string
 }
 
 // Probe reads the configured Docker Hub mirror and performs a read-only
 // health request. Docker Desktop runs its daemon in a VM, so loopback mirrors
-// are called out on macOS and Windows.
+// are called out on macOS and Windows. Docker Desktop host aliases such as
+// host.docker.internal cannot be resolved from the host, so the health request
+// is skipped and an in-container verification command is returned instead.
 func Probe(path, goos string, client *http.Client) (ProbeResult, error) {
 	if path == "" {
-		path = DefaultConfigPath
+		defaultPath, err := defaultConfigPath(goos, os.UserHomeDir)
+		if err != nil {
+			return ProbeResult{}, err
+		}
+		path = defaultPath
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -66,8 +95,17 @@ func Probe(path, goos string, client *http.Client) (ProbeResult, error) {
 		return result, nil
 	}
 	result.HealthURL = parsed.String()
-	if (goos == "darwin" || goos == "windows") && isLoopbackHost(parsed.Hostname()) {
-		result.Warning = "Docker Desktop daemon runs in a VM; 127.0.0.1 or localhost points to the VM, not the host cache service"
+	if goos == "darwin" || goos == "windows" {
+		host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+		if isDesktopHostAlias(host) {
+			result.Skipped = true
+			result.Warning = fmt.Sprintf("%s is only resolvable inside the Docker Desktop VM or container network; skipped the health request from the host, so the mirror cannot be verified here", host)
+			result.Verification = fmt.Sprintf("docker run --rm --add-host=%s:host-gateway curlimages/curl -fsS %s", host, result.HealthURL)
+			return result, nil
+		}
+		if isLoopbackHost(host) {
+			result.Warning = "Docker Desktop daemon runs in a VM; 127.0.0.1 or localhost points to the VM, not the host cache service"
+		}
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -90,11 +128,20 @@ func isLoopbackHost(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+func isDesktopHostAlias(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "host.docker.internal" || host == "gateway.docker.internal"
+}
+
 // ConfigureMirror adds mirror to Docker's registry-mirrors list while
 // preserving all other daemon settings. The update is atomic and idempotent.
 func ConfigureMirror(path, mirror string) (ConfigureResult, error) {
 	if path == "" {
-		path = DefaultConfigPath
+		defaultPath, err := DefaultConfigPath(runtime.GOOS)
+		if err != nil {
+			return ConfigureResult{}, err
+		}
+		path = defaultPath
 	}
 	if mirror == "" {
 		mirror = DefaultMirror
