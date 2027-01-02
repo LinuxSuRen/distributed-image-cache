@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -56,6 +58,7 @@ type Config struct {
 	RaftTLSCert       string            `yaml:"raft_tls_cert"`
 	RaftTLSKey        string            `yaml:"raft_tls_key"`
 	RaftTLSCA         string            `yaml:"raft_tls_ca"`
+	ConfigPath        string            `yaml:"-"`
 }
 
 func Load(path string) (Config, error) {
@@ -63,7 +66,12 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
-	return loadBytes(raw, path)
+	cfg, err := loadBytes(raw, path)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConfigPath = path
+	return cfg, nil
 }
 
 // LoadWithDefault preserves the repository config when it is available and
@@ -72,7 +80,12 @@ func Load(path string) (Config, error) {
 // loudly when it is missing.
 func LoadWithDefault(path string) (Config, error) {
 	if path == "" {
-		return LoadDefault()
+		cfg, err := LoadDefault()
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ConfigPath = DefaultPath
+		return cfg, nil
 	}
 	cfg, err := Load(path)
 	if err == nil {
@@ -81,12 +94,101 @@ func LoadWithDefault(path string) (Config, error) {
 	if !errors.Is(err, os.ErrNotExist) || (path != DefaultPath && path != "./"+DefaultPath) {
 		return Config{}, err
 	}
-	return LoadDefault()
+	cfg, err = LoadDefault()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConfigPath = path
+	return cfg, nil
 }
 
 // LoadDefault loads the safe, single-node development profile embedded in the
 // binary. It keeps the first run independent of the current working directory.
 func LoadDefault() (Config, error) { return loadBytes(embeddedDefault, "embedded default config") }
+
+// Save atomically persists the configuration used by the running process.
+// ConfigPath is intentionally excluded from YAML so the file stays portable.
+func Save(path string, cfg Config) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("config path is required")
+	}
+	raw, err := yaml.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	mode := os.FileMode(0o644)
+	if info, statErr := os.Stat(path); statErr == nil {
+		mode = info.Mode().Perm()
+	}
+	temporary, err := os.CreateTemp(directory, ".image-cache-config-*")
+	if err != nil {
+		return fmt.Errorf("create temporary config: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(mode); err != nil {
+		_ = temporary.Close()
+		return fmt.Errorf("set temporary config mode: %w", err)
+	}
+	if _, err := temporary.Write(raw); err != nil {
+		_ = temporary.Close()
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("close temporary config: %w", err)
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return fmt.Errorf("replace config: %w", err)
+	}
+	return nil
+}
+
+// Manager provides a small concurrency-safe holder for configuration that is
+// updated by the management API while requests continue to use the old value.
+type Manager struct {
+	mu  sync.RWMutex
+	cfg Config
+}
+
+func NewManager(cfg Config) *Manager { return &Manager{cfg: cfg} }
+
+func (m *Manager) Current() Config {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return cloneConfig(m.cfg)
+}
+
+func (m *Manager) Replace(cfg Config) {
+	m.mu.Lock()
+	m.cfg = cloneConfig(cfg)
+	m.mu.Unlock()
+}
+
+func cloneConfig(cfg Config) Config {
+	cfg.Upstreams = cloneStringMap(cfg.Upstreams)
+	cfg.ControlPeers = append([]string(nil), cfg.ControlPeers...)
+	cfg.Peers = append([]string(nil), cfg.Peers...)
+	return cfg
+}
+
+func cloneStringMap(values map[string]string) map[string]string {
+	if values == nil {
+		return nil
+	}
+	result := make(map[string]string, len(values))
+	for key, value := range values {
+		result[key] = value
+	}
+	return result
+}
+
+// CloneStringMap returns an independent copy suitable for a configuration
+// update request.
+func CloneStringMap(values map[string]string) map[string]string { return cloneStringMap(values) }
 
 func loadBytes(raw []byte, source string) (Config, error) {
 	var cfg Config

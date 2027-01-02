@@ -70,6 +70,15 @@
         <div class="progress"><span id="usageBar"></span></div>
         <p id="usageDescription" class="muted">--</p>
       </section>
+      <section class="panel cache-panel config-panel">
+        <div class="panel-heading"><div><p class="eyebrow">运行配置</p><h3>上游 Registry</h3></div><span class="muted">管理员权限</span></div>
+        <div class="config-form">
+          <label>默认上游<input id="configUpstream" type="url" autocomplete="off" placeholder="https://registry-1.docker.io"></label>
+          <label>域名映射<textarea id="configUpstreams" rows="4" spellcheck="false" placeholder="ghcr-cache.example=https://ghcr.io"></textarea></label>
+          <label>管理员令牌<input id="configAdminToken" type="password" autocomplete="off" placeholder="仅保存在当前页面"></label>
+          <div class="config-actions"><button id="saveConfigButton" class="button button--primary" type="button">保存配置</button><span id="configMessage" class="muted">配置会立即应用并写入配置文件</span></div>
+        </div>
+      </section>
       <section class="panel cache-panel">
         <div class="panel-heading"><div><p class="eyebrow">数据通道</p><h3>Peer 健康</h3></div><span class="muted">HTTP 探测</span></div>
         <div class="table-wrap"><table class="blob-table"><thead><tr><th>Peer</th><th>状态</th><th>延迟</th></tr></thead><tbody id="peerRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table></div>

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -281,26 +282,11 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	upstream, err := registry.NewClient(cfg.Upstream)
+	runtimeConfig, err := newRegistryRuntime(cfg)
 	if err != nil {
 		return err
 	}
-	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
-	source := registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}
-	routes := make(map[string]registry.Route, len(cfg.Upstreams))
-	for domain, endpoint := range cfg.Upstreams {
-		client, err := registry.NewClient(endpoint)
-		if err != nil {
-			return fmt.Errorf("configure upstream for %s: %w", domain, err)
-		}
-		routePeers := p2p.NewSourceForRegistry(cfg.Peers, endpoint, cfg.ClusterToken)
-		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
-	}
-	resolver, err := registry.NewResolver(registry.Route{Name: "default", Client: upstream, Source: source}, routes)
-	if err != nil {
-		return err
-	}
-	proxy, err := registry.NewProxyWithResolver(blobs, resolver, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
+	proxy, err := registry.NewProxyWithResolver(blobs, runtimeConfig.resolver, cfg.StoragePath+"/manifests", cfg.CacheTTL.Duration())
 	if err != nil {
 		return err
 	}
@@ -318,7 +304,7 @@ func run(cfg config.Config) error {
 		defer clusterNode.Close()
 	}
 
-	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandler(proxy, clusterNode, blobs, cfg, proxy, peers)}
+	proxyServer := &http.Server{Addr: cfg.Listen, Handler: proxyHandlerWithRuntime(proxy, clusterNode, blobs, runtimeConfig, proxy, runtimeConfig)}
 	peerServer := &http.Server{Addr: cfg.PeerListen, Handler: p2p.NewServer(blobs, cfg.ClusterToken)}
 	errorsCh := make(chan error, 2)
 	go func() {
@@ -348,6 +334,80 @@ func run(cfg config.Config) error {
 	}
 }
 
+type registryRuntime struct {
+	mu       sync.RWMutex
+	config   *config.Manager
+	resolver *registry.Resolver
+	peers    *p2p.Source
+}
+
+func newRegistryRuntime(cfg config.Config) (*registryRuntime, error) {
+	defaultRoute, routes, peers, err := buildRegistryRoutes(cfg)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := registry.NewResolver(defaultRoute, routes)
+	if err != nil {
+		return nil, err
+	}
+	return &registryRuntime{config: config.NewManager(cfg), resolver: resolver, peers: peers}, nil
+}
+
+func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry.Route, *p2p.Source, error) {
+	upstream, err := registry.NewClient(cfg.Upstream)
+	if err != nil {
+		return registry.Route{}, nil, nil, err
+	}
+	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
+	defaultRoute := registry.Route{Name: "default", Client: upstream, Source: registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}}
+	routes := make(map[string]registry.Route, len(cfg.Upstreams))
+	for domain, endpoint := range cfg.Upstreams {
+		client, err := registry.NewClient(endpoint)
+		if err != nil {
+			return registry.Route{}, nil, nil, fmt.Errorf("configure upstream for %s: %w", domain, err)
+		}
+		routePeers := p2p.NewSourceForRegistry(cfg.Peers, endpoint, cfg.ClusterToken)
+		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
+	}
+	return defaultRoute, routes, peers, nil
+}
+
+func (r *registryRuntime) Current() config.Config { return r.config.Current() }
+
+func (r *registryRuntime) Health(ctx context.Context) []p2p.PeerStatus {
+	r.mu.RLock()
+	peers := r.peers
+	r.mu.RUnlock()
+	if peers == nil {
+		return []p2p.PeerStatus{}
+	}
+	return peers.Health(ctx)
+}
+
+func (r *registryRuntime) UpdateRouting(upstream string, upstreams map[string]string) (config.Config, error) {
+	next := r.Current()
+	next.Upstream = strings.TrimSpace(upstream)
+	next.Upstreams = config.CloneStringMap(upstreams)
+	if err := next.Validate(); err != nil {
+		return config.Config{}, err
+	}
+	defaultRoute, routes, peers, err := buildRegistryRoutes(next)
+	if err != nil {
+		return config.Config{}, err
+	}
+	if err := config.Save(next.ConfigPath, next); err != nil {
+		return config.Config{}, err
+	}
+	if err := r.resolver.Replace(defaultRoute, routes); err != nil {
+		return config.Config{}, err
+	}
+	r.mu.Lock()
+	r.peers = peers
+	r.mu.Unlock()
+	r.config.Replace(next)
+	return next, nil
+}
+
 func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	if cfg.NodeID == "" || cfg.ClusterID == "" || cfg.RaftBind == "" {
 		return nil, nil
@@ -359,7 +419,11 @@ func newClusterNode(cfg config.Config) (*cluster.Node, error) {
 	return cluster.New(cluster.Config{NodeID: cfg.NodeID, ClusterID: cfg.ClusterID, RaftBind: cfg.RaftBind, RaftAdvertise: cfg.RaftAdvertise, RaftDataDir: dataDir, BroadcastAddress: cfg.BroadcastAddress, BroadcastInterval: cfg.BroadcastInterval.Duration(), Bootstrap: cfg.Bootstrap, ClusterToken: cfg.ClusterToken, RaftTLSCert: cfg.RaftTLSCert, RaftTLSKey: cfg.RaftTLSKey, RaftTLSCA: cfg.RaftTLSCA})
 }
 
-func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config, statsProxy *registry.Proxy, peers *p2p.Source) http.Handler {
+type peerHealthProvider interface {
+	Health(context.Context) []p2p.PeerStatus
+}
+
+func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, cfg config.Config, statsProxy *registry.Proxy, peers peerHealthProvider) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v2/", proxy)
 	mux.Handle("/v2", proxy)
@@ -388,6 +452,51 @@ func proxyHandler(proxy http.Handler, clusterNode *cluster.Node, blobs *store.Fi
 		mux.HandleFunc("/cluster/status", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, clusterNode.Status()) })
 	}
 	return mux
+}
+
+func proxyHandlerWithRuntime(proxy http.Handler, clusterNode *cluster.Node, blobs *store.FileStore, runtime *registryRuntime, statsProxy *registry.Proxy, peers peerHealthProvider) http.Handler {
+	base := proxyHandler(proxy, clusterNode, blobs, runtime.Current(), statsProxy, peers)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) {
+		overviewHandler(w, r, blobs, clusterNode, runtime.Current(), statsProxy)
+	})
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) { routingConfigHandler(w, r, runtime) })
+	mux.Handle("/", base)
+	return mux
+}
+
+type routingConfigRequest struct {
+	Upstream  string            `json:"upstream"`
+	Upstreams map[string]string `json:"upstreams"`
+}
+
+func routingConfigHandler(w http.ResponseWriter, r *http.Request, runtime *registryRuntime) {
+	cfg := runtime.Current()
+	if r.Method == http.MethodGet {
+		writeAPIData(w, map[string]any{"upstream": cfg.Upstream, "upstreams": cfg.Upstreams, "admin_operations_enabled": cfg.EnableAdminOps})
+		return
+	}
+	if r.Method != http.MethodPut {
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持查询或更新上游配置")
+		return
+	}
+	if !cfg.EnableAdminOps || !validAdminRequest(r, cfg.AdminToken) {
+		writeAPIError(w, http.StatusForbidden, "admin_required", "修改配置需要管理员令牌")
+		return
+	}
+	var request routingConfigRequest
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_config", "配置格式无效")
+		return
+	}
+	updated, err := runtime.UpdateRouting(request.Upstream, request.Upstreams)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "config_update_failed", err.Error())
+		return
+	}
+	writeAPIData(w, map[string]any{"upstream": updated.Upstream, "upstreams": updated.Upstreams, "admin_operations_enabled": updated.EnableAdminOps})
 }
 
 type overviewResponse struct {
@@ -431,7 +540,7 @@ func nodesHandler(w http.ResponseWriter, r *http.Request, clusterNode *cluster.N
 	writeAPIData(w, map[string]any{"items": items, "count": len(items)})
 }
 
-func peersHandler(w http.ResponseWriter, r *http.Request, peers *p2p.Source) {
+func peersHandler(w http.ResponseWriter, r *http.Request, peers peerHealthProvider) {
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "只支持查询 peer 状态")
 		return

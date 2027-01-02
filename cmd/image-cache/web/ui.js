@@ -1,11 +1,12 @@
 (() => {
   const refreshButton = document.querySelector('#refreshButton')
+  const saveConfigButton = document.querySelector('#saveConfigButton')
   let timer
   let controller
 
-  const api = async (path, signal) => {
+  const api = async (path, signal, options = {}) => {
     try {
-      const response = await fetch(path, { signal, headers: { Accept: 'application/json' } })
+      const response = await fetch(path, { ...options, signal, headers: { Accept: 'application/json', ...(options.headers || {}) } })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error?.message || `请求失败（HTTP ${response.status}）`)
       return body.data ?? body
@@ -26,6 +27,29 @@
   }
 
   const text = (selector, value) => { document.querySelector(selector).textContent = value || '--' }
+  const renderConfig = (data) => {
+    const upstream = document.querySelector('#configUpstream')
+    if (document.activeElement !== upstream) upstream.value = data?.upstream || ''
+    const textarea = document.querySelector('#configUpstreams')
+    if (document.activeElement !== textarea) textarea.value = Object.entries(data?.upstreams || {}).sort(([a], [b]) => a.localeCompare(b)).map(([domain, endpoint]) => `${domain}=${endpoint}`).join('\n')
+    text('#configMessage', data?.admin_operations_enabled ? '已启用管理员配置' : '请先启用 enable_admin_operations')
+  }
+  const saveConfig = async () => {
+    const lines = document.querySelector('#configUpstreams').value.split('\n').map((line) => line.trim()).filter(Boolean)
+    const upstreams = {}
+    for (const line of lines) {
+      const separator = line.indexOf('=')
+      if (separator <= 0) { text('#configMessage', '域名映射格式应为 域名=URL'); return }
+      const domain = line.slice(0, separator).trim(); const endpoint = line.slice(separator + 1).trim()
+      if (!domain || !/^https?:\/\//i.test(endpoint)) { text('#configMessage', '域名和 URL 格式无效'); return }
+      upstreams[domain] = endpoint
+    }
+    saveConfigButton.disabled = true; text('#configMessage', '保存中')
+    try {
+      const data = await api('/api/config', undefined, { method: 'PUT', headers: { Authorization: `Bearer ${document.querySelector('#configAdminToken').value}` }, body: JSON.stringify({ upstream: document.querySelector('#configUpstream').value.trim(), upstreams }) })
+      renderConfig(data); text('#configMessage', '已保存并立即生效')
+    } catch (error) { text('#configMessage', error.message) } finally { saveConfigButton.disabled = false }
+  }
   const renderBlobs = (data) => {
     const rows = document.querySelector('#blobRows')
     const items = Array.isArray(data?.items) ? data.items : []
@@ -95,13 +119,14 @@
     try {
       // Share one signal for this refresh round. Each API request keeps its own
       // fetch promise, so Promise.all does not cancel sibling requests.
-      const [overview, blobs, nodes, peers] = await Promise.all([
+      const [overview, blobs, nodes, peers, config] = await Promise.all([
         api('/api/overview', currentController.signal),
         api('/api/cache/blobs?limit=20', currentController.signal),
         api('/api/nodes', currentController.signal),
         api('/api/peers', currentController.signal),
+        api('/api/config', currentController.signal),
       ])
-      update(overview); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
+      update(overview); renderConfig(config); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
     } catch (error) {
       // A newer refresh or page navigation intentionally cancels this round.
       if (error.name === 'AbortError' && !timedOut) return
@@ -114,6 +139,7 @@
   const start = () => { load(); timer = setInterval(load, 5000) }
   const stop = () => { clearInterval(timer); if (controller) controller.abort() }
   refreshButton.addEventListener('click', load)
+  saveConfigButton.addEventListener('click', saveConfig)
   window.addEventListener('beforeunload', stop, { once: true })
   start()
 })()

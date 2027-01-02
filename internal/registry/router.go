@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // Route binds one upstream Registry client to the blob source used before the
@@ -23,38 +24,56 @@ type Route struct {
 // the original Registry host while forwarding to this service. A direct
 // request can select a route by using a cache DNS alias as its Host header.
 type Resolver struct {
+	mu       sync.RWMutex
 	fallback Route
 	routes   map[string]Route
 }
 
 func NewResolver(fallback Route, routes map[string]Route) (*Resolver, error) {
+	resolver := &Resolver{}
+	if err := resolver.Replace(fallback, routes); err != nil {
+		return nil, err
+	}
+	return resolver, nil
+}
+
+// Replace atomically swaps the route table used by new requests. Existing
+// requests retain the route they already selected, which makes configuration
+// changes safe while the proxy is serving traffic.
+func (r *Resolver) Replace(fallback Route, routes map[string]Route) error {
 	if fallback.Client == nil || fallback.Source == nil {
-		return nil, errors.New("fallback registry route is incomplete")
+		return errors.New("fallback registry route is incomplete")
 	}
 	if fallback.Name == "" {
 		fallback.Name = "default"
 	}
-	resolver := &Resolver{fallback: fallback, routes: make(map[string]Route, len(routes))}
+	normalized := make(map[string]Route, len(routes))
 	for authority, route := range routes {
 		key, err := normalizeAuthority(authority)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if route.Client == nil || route.Source == nil {
-			return nil, fmt.Errorf("registry route %q is incomplete", authority)
+			return fmt.Errorf("registry route %q is incomplete", authority)
 		}
 		if route.Name == "" {
 			route.Name = key
 		}
-		resolver.routes[key] = route
+		normalized[key] = route
 	}
-	return resolver, nil
+	r.mu.Lock()
+	r.fallback = fallback
+	r.routes = normalized
+	r.mu.Unlock()
+	return nil
 }
 
 func (r *Resolver) Resolve(request *http.Request) Route {
 	if r == nil {
 		return Route{}
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, candidate := range []string{request.Header.Get("X-Registry-Host"), request.Host} {
 		for _, key := range authorityCandidates(candidate) {
 			if route, ok := r.routes[key]; ok {

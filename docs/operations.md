@@ -67,6 +67,8 @@ Raft 状态保存在 `raft_data_dir`，默认是 `storage_path/raft`。配置文
 
 浏览器访问 `http://<node>:5000/` 即可打开控制台。静态资源通过 Go `embed` 编译进二进制，不需要 Node.js、Nginx 或单独的前端进程。控制台每 5 秒读取 `/api/overview`。
 
+管理台的运行配置区域支持修改默认上游和 `upstreams` 域名映射。该接口使用管理员令牌保护，服务端必须启用 `enable_admin_operations`。保存采用原子替换并立即更新内存中的路由。令牌不会写入浏览器存储。
+
 ## Raspberry Pi 2B
 
 使用 `./deployments/build-pi2.sh` 生成 `linux/arm/v7` 产物。Pi 2B 建议使用 32 位 Raspberry Pi OS，并把缓存目录放在可靠的 USB SSD 或高耐久 microSD 卡。由于 Pi 2B 只有有限的 CPU 和内存，systemd 单元会设置 `GOMAXPROCS=4` 和 `GOMEMLIMIT=512MiB`。

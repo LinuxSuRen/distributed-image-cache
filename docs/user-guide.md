@@ -69,6 +69,8 @@ http://<cache-node>:5000/
 
 管理台会显示节点状态、缓存大小、blob 数量、Leader 和上游 Registry。它每 5 秒刷新一次，不需要额外的前端服务。
 
+管理台的“运行配置”区域可以编辑默认上游和域名映射。服务端需要在配置中启用 `enable_admin_operations: true` 并设置 `admin_token`，保存时在页面输入令牌。配置会原子写入当前配置文件并立即更新 Registry 路由，令牌只在当前页面内存中使用。
+
 ## 4. 多节点部署
 
 先启动一个 `bootstrap: true` 的节点。其他节点设置唯一的 `node_id`、可访问的 `raft_advertise` 和 `control_peers`：

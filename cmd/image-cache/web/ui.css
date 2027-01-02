@@ -34,6 +34,12 @@ h1, h2, h3, p { margin-top: 0; } h1 { margin-bottom: 0; font-size: 18px; letter-
 .check-list { display: grid; gap: 14px; padding: 0; margin: 0; list-style: none; } .check-list li { display: flex; gap: 11px; align-items: flex-start; } .check-icon { display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 13px; } .check-list strong, .check-list small { display: block; } .check-list small { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .cache-panel { margin-top: 12px; } .progress { height: 10px; overflow: hidden; border-radius: 99px; background: #0a1117; } .progress span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .25s ease; } .muted { margin: 11px 0 0; color: var(--muted); font-size: 13px; }
 .footer { padding: 0 20px 28px; color: var(--dim); text-align: center; font: 11px var(--mono); }
+.config-form { display: grid; gap: 14px; max-width: 760px; }
+.config-form label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.config-form input, .config-form textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; background: #0a1117; color: var(--text); font: 13px var(--mono); }
+.config-form textarea { resize: vertical; min-height: 96px; }
+.config-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.config-actions .button:disabled { cursor: wait; opacity: .6; }
 @media (max-width: 760px) { .header { padding: 14px 16px; } .header-meta { align-items: end; flex-direction: column; gap: 3px; } .page { width: min(100% - 28px, 560px); padding-top: 28px; } .hero { align-items: stretch; flex-direction: column; gap: 18px; } .button { width: 100%; } .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .metric { min-height: 120px; padding: 16px; } .content-grid { grid-template-columns: 1fr; } }
 @media (max-width: 390px) { .brand-mark { width: 36px; height: 36px; } h1 { font-size: 16px; } .header-meta { font-size: 10px; } .metric-grid { gap: 8px; } .metric { min-height: 112px; padding: 13px; } .metric strong { font-size: 23px; } .detail-list { grid-template-columns: 1fr; gap: 12px; } .panel { padding: 17px; } }
 

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/config"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
@@ -92,6 +93,32 @@ func TestNodesAPIWorksInStandaloneMode(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/nodes", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "node-a") {
 		t.Fatalf("unexpected nodes response %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRoutingConfigAPIUpdatesRoutesWithAdminToken(t *testing.T) {
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Listen: "127.0.0.1:5000", PeerListen: "127.0.0.1:7947", Upstream: "https://registry.example", Upstreams: map[string]string{}, StoragePath: t.TempDir(), CacheTTL: config.Duration(time.Minute), GCInterval: config.Duration(time.Minute), MaxCacheBytes: 1024, AdminToken: "secret", EnableAdminOps: true, ConfigPath: t.TempDir() + "/config.yaml"}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(http.NotFoundHandler(), nil, blobs, runtime, nil, runtime)
+	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://new.example","upstreams":{"ghcr-cache.example":"https://ghcr.io"}}`))
+	request.Header.Set("Authorization", "Bearer secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || runtime.Current().Upstream != "https://new.example" {
+		t.Fatalf("unexpected config update %d %s %#v", response.Code, response.Body.String(), runtime.Current())
+	}
+	request = httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(`{"upstream":"https://blocked.example"}`))
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized config update status=%d", response.Code)
 	}
 }
 
