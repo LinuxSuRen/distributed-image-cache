@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,5 +65,41 @@ func TestValidateUpstreamDomainMap(t *testing.T) {
 	cfg.Upstreams["bad.example"] = "ftp://ghcr.io"
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected unsupported upstream scheme to fail")
+	}
+}
+
+func TestSavePreservesModeAndOmitsConfigPath(t *testing.T) {
+	path := t.TempDir() + "/nested/config.yaml"
+	cfg := Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100, ConfigPath: "/private/original.yaml"}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Upstream = "https://updated.example"
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode=%#o, want 0600", info.Mode().Perm())
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Upstream != "https://updated.example" || loaded.ConfigPath != path {
+		t.Fatalf("unexpected loaded config %#v", loaded)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "ConfigPath") {
+		t.Fatal("internal ConfigPath leaked into YAML")
 	}
 }
