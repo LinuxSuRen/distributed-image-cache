@@ -68,6 +68,168 @@ func TestValidateUpstreamDomainMap(t *testing.T) {
 	}
 }
 
+func TestSaveDropsEnvOnlyTokensAndKeepsRuntimeTokens(t *testing.T) {
+	t.Setenv("IMAGE_CACHE_ADMIN_TOKEN", "env-secret-admin")
+	t.Setenv("IMAGE_CACHE_CLUSTER_TOKEN", "env-secret-cluster")
+	path := writeConfigFile(t, baseConfigYAML(), 0o644)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdminToken != "env-secret-admin" || cfg.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("environment tokens were not applied: %#v", cfg)
+	}
+
+	manager := NewManager(cfg)
+	next := manager.Current()
+	next.Upstream = "https://updated.example"
+	if err := Save(path, next); err != nil {
+		t.Fatal(err)
+	}
+	manager.Replace(next)
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"env-secret-admin", "env-secret-cluster", "admin_token", "cluster_token"} {
+		if strings.Contains(string(raw), marker) {
+			t.Fatalf("environment token %q leaked into config:\n%s", marker, raw)
+		}
+	}
+	if !strings.Contains(string(raw), "upstream: https://updated.example") {
+		t.Fatalf("updated upstream was not persisted:\n%s", raw)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("config mode=%#o without persisted tokens, want 0644", info.Mode().Perm())
+	}
+	runtime := manager.Current()
+	if runtime.AdminToken != "env-secret-admin" || runtime.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("runtime lost environment tokens: %#v", runtime)
+	}
+}
+
+func TestSavePreservesFileTokensWhenEnvironmentOverrides(t *testing.T) {
+	t.Setenv("IMAGE_CACHE_ADMIN_TOKEN", "env-secret-admin")
+	t.Setenv("IMAGE_CACHE_CLUSTER_TOKEN", "env-secret-cluster")
+	path := writeConfigFile(t, baseConfigYAML()+"admin_token: file-admin\ncluster_token: file-cluster\n", 0o644)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdminToken != "env-secret-admin" || cfg.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("environment tokens were not applied: %#v", cfg)
+	}
+
+	manager := NewManager(cfg)
+	next := manager.Current()
+	next.Upstream = "https://updated.example"
+	if err := Save(path, next); err != nil {
+		t.Fatal(err)
+	}
+	manager.Replace(next)
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "admin_token: file-admin") || !strings.Contains(string(raw), "cluster_token: file-cluster") {
+		t.Fatalf("file tokens were not preserved:\n%s", raw)
+	}
+	if strings.Contains(string(raw), "env-secret") {
+		t.Fatalf("environment tokens leaked into config:\n%s", raw)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode=%#o with persisted tokens, want 0600", info.Mode().Perm())
+	}
+	runtime := manager.Current()
+	if runtime.AdminToken != "env-secret-admin" || runtime.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("runtime lost environment tokens: %#v", runtime)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.AdminToken != "env-secret-admin" || reloaded.ClusterToken != "env-secret-cluster" {
+		t.Fatalf("reloaded config did not reapply environment tokens: %#v", reloaded)
+	}
+}
+
+func TestSaveRestrictsModeWhenTokensArePersisted(t *testing.T) {
+	for name, configure := range map[string]func(*Config){
+		"admin token":   func(cfg *Config) { cfg.AdminToken = "secret-admin" },
+		"cluster token": func(cfg *Config) { cfg.ClusterToken = "secret-cluster" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := t.TempDir() + "/config.yaml"
+			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg := testConfig()
+			configure(&cfg)
+			if err := Save(path, cfg); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("config mode=%#o with persisted token, want 0600", info.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestSaveWithoutTokensKeepsDefaultMode(t *testing.T) {
+	path := t.TempDir() + "/config.yaml"
+	if err := Save(path, testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("new config mode=%#o without tokens, want 0644", info.Mode().Perm())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "admin_token") || strings.Contains(string(raw), "cluster_token") {
+		t.Fatalf("empty token fields should be omitted:\n%s", raw)
+	}
+}
+
+func testConfig() Config {
+	return Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100}
+}
+
+func baseConfigYAML() string {
+	return "listen: 127.0.0.1:5000\npeer_listen: 0.0.0.0:7947\nupstream: https://registry.example\nstorage_path: ./data\ncache_ttl: 5m\ngc_interval: 1h\nmax_cache_bytes: 100\nenable_admin_operations: true\n"
+}
+
+func writeConfigFile(t *testing.T, content string, mode os.FileMode) string {
+	t.Helper()
+	path := t.TempDir() + "/config.yaml"
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestSavePreservesModeAndOmitsConfigPath(t *testing.T) {
 	path := t.TempDir() + "/nested/config.yaml"
 	cfg := Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100, ConfigPath: "/private/original.yaml"}
