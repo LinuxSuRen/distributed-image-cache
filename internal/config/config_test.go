@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -36,6 +37,23 @@ func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
 	}
 	if cfg.PeerTimeout.Duration() != DefaultPeerTimeout {
 		t.Fatalf("peer timeout=%s, want %s", cfg.PeerTimeout.Duration(), DefaultPeerTimeout)
+	}
+}
+
+func TestRaspberryPiProfileUsesWildcardBindWithAdvertisedAddress(t *testing.T) {
+	cfg, err := Load("../../configs/raspberry-pi-2b.yaml")
+	if err != nil {
+		t.Fatalf("load raspberry pi profile: %v", err)
+	}
+	bindHost, _, err := net.SplitHostPort(cfg.RaftBind)
+	bindIP := net.ParseIP(bindHost)
+	if err != nil || bindIP == nil || !bindIP.IsUnspecified() {
+		t.Fatalf("raspberry pi raft_bind = %q, want a wildcard bind address", cfg.RaftBind)
+	}
+	advertiseHost, advertisePort, err := net.SplitHostPort(cfg.RaftAdvertise)
+	advertiseIP := net.ParseIP(advertiseHost)
+	if err != nil || advertiseHost == "" || advertisePort == "0" || advertiseIP == nil || advertiseIP.IsUnspecified() {
+		t.Fatalf("raspberry pi raft_advertise = %q, want an advertised address", cfg.RaftAdvertise)
 	}
 }
 

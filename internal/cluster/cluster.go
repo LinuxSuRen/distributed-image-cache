@@ -70,7 +70,11 @@ func New(cfg Config) (*Node, error) {
 	if cfg.RaftTLSCert != "" {
 		transport, err = newTLSTransport(cfg.RaftBind, cfg.RaftAdvertise, cfg.RaftTLSCert, cfg.RaftTLSKey, cfg.RaftTLSCA)
 	} else {
-		transport, err = raft.NewTCPTransport(cfg.RaftBind, nil, 3, 10*time.Second, io.Discard)
+		// HashiCorp raft advertises the bind address when no advertise address
+		// is supplied and rejects wildcard addresses such as 0.0.0.0. Pass the
+		// configured advertise address instead; when it is empty parseAdvertise
+		// returns nil so raft keeps falling back to the bind address.
+		transport, err = raft.NewTCPTransport(cfg.RaftBind, parseAdvertise(cfg.RaftAdvertise, nil), 3, 10*time.Second, io.Discard)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create raft transport: %w", err)
