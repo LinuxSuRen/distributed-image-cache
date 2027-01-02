@@ -25,11 +25,17 @@ image-cache
 
 生产环境请显式传入自己的配置文件。内置配置只绑定本机的 `127.0.0.1:5000`，适合首次验证。
 
-Docker daemon 指向本机代理。推荐使用二进制子命令，它会保留已有配置并幂等写入 mirror：
+Docker daemon 指向本机代理。推荐使用二进制子命令，它会保留已有配置并幂等写入 mirror。默认配置路径按平台选择：Linux 为 `/etc/docker/daemon.json`，macOS/Windows 的 Docker Desktop 为 `~/.docker/daemon.json`；也可以用 `--daemon-config` 显式指定。
 
 ```sh
+# Linux（systemd）
 sudo image-cache docker configure --restart
+
+# macOS / Windows Docker Desktop
+image-cache docker configure --restart
 ```
+
+在 Docker Desktop 上可以先用只读的 `image-cache docker probe` 检查 mirror；如果 mirror 使用 `host.docker.internal` 或 `gateway.docker.internal`，probe 会提示该地址只能在 Docker Desktop VM/容器网络内验证，并给出容器内验证命令。
 
 查看和清理本地缓存条目：
 

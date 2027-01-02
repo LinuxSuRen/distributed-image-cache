@@ -41,17 +41,25 @@ docker run --rm \
 
 ## 2. 配置 Docker mirror
 
-推荐使用二进制自带的 CLI 子命令。它会保留已有 JSON 字段，幂等地加入 mirror，并使用临时文件原子替换配置：
+推荐使用二进制自带的 CLI 子命令。它会保留已有 JSON 字段，幂等地加入 mirror，并使用临时文件原子替换配置。默认配置路径按平台选择：Linux 为 `/etc/docker/daemon.json`，macOS/Windows 的 Docker Desktop 为 `~/.docker/daemon.json`，通常不需要手动传 `--daemon-config`；需要覆盖路径时仍可显式指定：
 
 ```sh
+# Linux，显式指定系统级路径
 sudo image-cache docker configure --daemon-config /etc/docker/daemon.json
 sudo systemctl restart docker.service
+
+# Docker Desktop，显式指定用户目录路径
+image-cache docker configure --daemon-config ~/.docker/daemon.json --restart
 ```
 
-可以让子命令在修改后使用平台原生方式重启 Docker：
+Docker Desktop 的配置会写入当前用户目录，不需要 `sudo`。可以让子命令在修改后使用平台原生方式重启 Docker：
 
 ```sh
+# Linux
 sudo image-cache docker configure --restart
+
+# macOS / Windows Docker Desktop
+image-cache docker configure --restart
 ```
 
 修改前可以使用只读诊断：
@@ -62,6 +70,12 @@ image-cache docker probe
 
 它会读取当前 `registry-mirrors`，请求 mirror 的 `/healthz`，并在 Docker Desktop 使用 loopback 地址时给出虚拟机网络提示。
 
+`host.docker.internal` 和 `gateway.docker.internal` 是 Docker Desktop VM/容器网络内的宿主机别名，宿主机无法解析。probe 在 macOS/Windows 上遇到这类地址时不会从宿主机发起请求，而是输出 `reachable: skipped (Docker Desktop VM network)`、说明原因，并给出在容器内验证的命令，例如：
+
+```sh
+docker run --rm --add-host=host.docker.internal:host-gateway curlimages/curl -fsS http://host.docker.internal:5000/healthz
+```
+
 如果探测失败或出现 loopback 提示，请先让缓存服务监听 Docker daemon 可访问的地址，再使用 `--mirror` 更新配置并重启 Docker：
 
 ```sh
@@ -69,7 +83,7 @@ image-cache docker configure --mirror http://<host-reachable-address>:5000 --res
 image-cache docker probe
 ```
 
-确认 probe 输出 `reachable: true` 后再执行镜像拉取。HTTP mirror 还需要 Docker daemon 的 `insecure-registries` 配置，生产环境建议使用 HTTPS。
+确认 probe 输出 `reachable: true` 后再执行镜像拉取。如果输出 `reachable: skipped`，请按 `verification` 行的命令在 Docker Desktop VM/容器网络内验证。HTTP mirror 还需要 Docker daemon 的 `insecure-registries` 配置，生产环境建议使用 HTTPS。
 
 Linux 优先使用 `systemctl try-restart docker.service`。macOS 和 Windows 使用 `docker desktop restart`，适用于 Docker Desktop。没有可用的原生管理器时，命令会提示手动重启，不会假设当前系统是 Linux。
 
