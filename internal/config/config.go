@@ -68,6 +68,10 @@ type Config struct {
 	RaftTLSCA         string            `yaml:"raft_tls_ca"`
 	ConfigPath        string            `yaml:"-"`
 
+	// UpstreamCredentials maps the special key "default" or a configured
+	// upstreams host alias to the credentials used for that upstream.
+	UpstreamCredentials map[string]UpstreamCredential `yaml:"upstream_credentials,omitempty"`
+
 	// The unexported fields record where the tokens came from. Runtime tokens
 	// may be overridden by IMAGE_CACHE_ADMIN_TOKEN or
 	// IMAGE_CACHE_CLUSTER_TOKEN, but Save must write back the values that were
@@ -128,8 +132,8 @@ func LoadDefault() (Config, error) { return loadBytes(embeddedDefault, "embedded
 // ConfigPath is intentionally excluded from YAML so the file stays portable.
 // Tokens injected only by environment variables are kept in memory and are
 // never written to disk; tokens originally present in the file keep their
-// file value. A persisted file that still contains tokens is restricted to
-// mode 0600.
+// file value. A persisted file that still contains tokens or an inline
+// upstream password is restricted to mode 0600.
 func Save(path string, cfg Config) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("config path is required")
@@ -153,7 +157,7 @@ func Save(path string, cfg Config) error {
 	if info, statErr := os.Stat(path); statErr == nil {
 		mode = info.Mode().Perm()
 	}
-	if persisted.AdminToken != "" || persisted.ClusterToken != "" {
+	if persisted.AdminToken != "" || persisted.ClusterToken != "" || persisted.hasInlineUpstreamPassword() {
 		mode = 0o600
 	}
 	temporary, err := os.CreateTemp(directory, ".image-cache-config-*")
@@ -204,6 +208,7 @@ func cloneConfig(cfg Config) Config {
 	// The token provenance fields are plain values, so the value receiver copy
 	// keeps them together with the runtime configuration returned by Current.
 	cfg.Upstreams = cloneStringMap(cfg.Upstreams)
+	cfg.UpstreamCredentials = cloneUpstreamCredentials(cfg.UpstreamCredentials)
 	cfg.ControlPeers = append([]string(nil), cfg.ControlPeers...)
 	cfg.Peers = append([]string(nil), cfg.Peers...)
 	return cfg
@@ -294,6 +299,9 @@ func (c Config) Validate() error {
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 			return fmt.Errorf("upstreams[%q] must be an http or https URL", domain)
 		}
+	}
+	if err := c.validateUpstreamCredentials(); err != nil {
+		return err
 	}
 	return nil
 }

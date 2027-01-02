@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 新增 `upstream_credentials` 上游 Registry 凭据配置，支持 `default` 与 `upstreams` 别名 key，以及 `password_env`/`password_file` 运行时解析；内联密码保存时保留并将配置文件权限收紧为 `0600`
+- Registry 客户端支持 `WWW-Authenticate: Basic` 重试和 Docker Hub 风格 Bearer token endpoint 的 Basic 认证；401 只重试一次
+- 凭据只在运行时解析，不写入日志、配置文件或 `/api/config` 响应；缺失或无效凭据会在启动或路由配置落盘前报错
 - systemd 安装脚本根据 `storage_path`、`raft_data_dir` 和配置目录生成 `ReadWritePaths` drop-in，并授予配置目录受控写权限
 - 管理台保存配置失败时只返回稳定错误码和可读提示，内部路径等细节写入服务日志
 - 修复容器镜像启动：内置容器配置监听 `0.0.0.0:5000`，缓存与 Raft 数据写入 `/var/lib/image-cache` 卷

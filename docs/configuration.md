@@ -9,6 +9,15 @@ upstream: "https://registry-1.docker.io"
 upstreams:
   ghcr-cache.example: "https://ghcr.io"
   quay-cache.example: "https://quay.io"
+# Optional upstream Registry credentials. Keys are "default" for the default
+# upstream or a host alias from upstreams. Prefer password_env or password_file.
+upstream_credentials:
+  default:
+    username: "docker-user"
+    password_env: "IMAGE_CACHE_UPSTREAM_PASSWORD"
+  ghcr-cache.example:
+    username: "ghcr-user"
+    password_file: "/run/secrets/ghcr-password"
 storage_path: "./data"
 cache_ttl: "10m"
 gc_interval: "30m"
@@ -35,6 +44,18 @@ peer_timeout: "5s"
 `peer_timeout` 用于限制 peer 健康探测，以及 peer blob 请求的 TCP 连接、TLS 握手和等待 HTTP 响应头的时间，默认值为 `5s`；未配置该项的旧配置文件会自动使用默认值。超时会记为 peer 失败并参与熔断。该超时不会限制已经建立连接后的大 blob 流式传输，避免把正常但较慢的下载误判为失败。健康探测会并发执行，多个无响应的 peer 不会串行累加等待时间。
 
 `upstream` 是未匹配请求使用的默认 Registry。`upstreams` 按缓存请求的 Host 选择上游，键值不带协议，例如 `ghcr-cache.example`。反向代理保留原始 Registry 域名时，也可以设置 `X-Registry-Host`，服务只会在配置映射中选择，不会根据请求头动态访问任意地址。Docker Registry 协议请求本身不会携带“原始上游”字段，因此同一个缓存 Host 无法自动区分多个 Registry。对于 Docker 客户端，请为每个上游配置一个指向缓存节点的 DNS 别名，并在镜像引用中使用该别名，例如 `ghcr-cache.example/org/image:tag`。Docker Hub 的 `registry-mirrors` 仍然走默认 `upstream`。
+
+## 上游 Registry 凭据
+
+需要认证的上游 Registry 可以使用 `upstream_credentials` 配置 HTTP Basic 凭据。key 必须是 `default`（作用于默认 `upstream`）或 `upstreams` 中的缓存 Host 别名（作用于对应路由），主机别名按大小写不敏感匹配。每个条目必须配置 `username`，并且只能使用以下一种密码来源：
+
+- `password_env`：推荐。运行时从环境变量读取密码；启动或保存路由配置时变量缺失或为空会明确报错。
+- `password_file`：推荐。运行时从文件读取密码并去掉末尾换行；文件缺失或为空会报错，建议文件权限设为 `0600`，例如使用容器 secret 或 systemd 凭据文件。
+- `password`：内联明文，仅建议本地验证。它会随配置文件保存；只要配置中存在内联密码，保存后的配置文件权限就会收紧为 `0600`，但仍不建议提交到版本库。
+
+`password_env` 和 `password_file` 在运行时解析，解析后的密码只交给内存中的 Registry 客户端，不会写回配置文件；保存配置时仍保留原来的环境变量名或文件路径。配置加载会校验条目结构和 key 归属，启动时会完成凭据解析；通过 `PUT /api/config` 更新路由时也会先完成解析，缺失或无效的凭据会让启动失败，或让路由更新在写入配置文件前被拒绝。
+
+`/api/config` 和 `/api/overview` 不返回凭据字段或密码。当前管理 API 只支持编辑 `upstream` 和 `upstreams`，不支持新增、修改或查看凭据；修改凭据需要编辑配置文件并重启服务。由于凭据 key 必须对应 `default` 或 `upstreams` 中存在的别名，删除带凭据的别名时也需要在配置文件中同步删除对应凭据条目。Registry 客户端支持在收到 `WWW-Authenticate: Basic` 时携带 Basic 凭据重试，也支持 Docker Hub 风格的 Bearer token 流程（向 token endpoint 发送 Basic 凭据换取 Bearer token 后访问 Registry）；401 只重试一次，不会无凭据发送 Basic。当前不支持 OAuth 刷新、token 自动续期或其他非 Basic 认证方式。
 
 如果启动时没有找到默认的 `configs/dev.yaml`，二进制会使用内置的单节点开发配置。该回退只适用于默认路径，显式传入的配置路径不存在时仍会报错。内置配置把数据放在当前目录的 `./data`，生产环境应显式指定配置文件。
 
