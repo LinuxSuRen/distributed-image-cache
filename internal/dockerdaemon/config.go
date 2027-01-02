@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 )
 
 const DefaultConfigPath = "/etc/docker/daemon.json"
@@ -19,6 +23,71 @@ type ConfigureResult struct {
 	Path    string
 	Mirror  string
 	Changed bool
+}
+
+type ProbeResult struct {
+	Path      string
+	Mirror    string
+	HealthURL string
+	Reachable bool
+	Error     string
+	Warning   string
+}
+
+// Probe reads the configured Docker Hub mirror and performs a read-only
+// health request. Docker Desktop runs its daemon in a VM, so loopback mirrors
+// are called out on macOS and Windows.
+func Probe(path, goos string, client *http.Client) (ProbeResult, error) {
+	if path == "" {
+		path = DefaultConfigPath
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ProbeResult{Path: path}, fmt.Errorf("read Docker daemon config %s: %w", path, err)
+	}
+	value := map[string]any{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(&value); err != nil {
+		return ProbeResult{Path: path}, fmt.Errorf("decode Docker daemon config %s: %w", path, err)
+	}
+	mirrors, err := readMirrors(value)
+	if err != nil {
+		return ProbeResult{Path: path}, fmt.Errorf("read registry-mirrors from %s: %w", path, err)
+	}
+	result := ProbeResult{Path: path}
+	if len(mirrors) == 0 {
+		result.Warning = "no registry-mirrors entry is configured"
+		return result, nil
+	}
+	result.Mirror = mirrors[0]
+	parsed, err := url.Parse(strings.TrimRight(result.Mirror, "/") + "/healthz")
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		result.Error = "mirror URL is invalid"
+		return result, nil
+	}
+	result.HealthURL = parsed.String()
+	if (goos == "darwin" || goos == "windows") && isLoopbackHost(parsed.Hostname()) {
+		result.Warning = "Docker Desktop daemon runs in a VM; 127.0.0.1 or localhost points to the VM, not the host cache service"
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	response, err := client.Get(result.HealthURL)
+	if err != nil {
+		result.Error = "health request failed: " + err.Error()
+		return result, nil
+	}
+	defer response.Body.Close()
+	result.Reachable = response.StatusCode == http.StatusOK
+	if !result.Reachable {
+		result.Error = fmt.Sprintf("health request returned %s", response.Status)
+	}
+	return result, nil
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // ConfigureMirror adds mirror to Docker's registry-mirrors list while

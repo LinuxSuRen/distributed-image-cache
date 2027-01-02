@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,9 +91,44 @@ func runDockerCommand(args []string) error {
 	switch args[0] {
 	case "configure", "configure-mirror", "mirror":
 		return configureDockerMirror(args[1:])
+	case "probe":
+		return probeDockerMirror(args[1:])
 	default:
 		return fmt.Errorf("unknown docker subcommand %q, use configure", args[0])
 	}
+}
+
+func probeDockerMirror(args []string) error {
+	flags := flag.NewFlagSet("image-cache docker probe", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	path := flags.String("daemon-config", dockerdaemon.DefaultConfigPath, "Docker daemon JSON path")
+	flags.StringVar(path, "config", dockerdaemon.DefaultConfigPath, "alias for --daemon-config")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	result, err := dockerdaemon.Probe(*path, runtime.GOOS, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Docker mirror config: %s\n", result.Path)
+	if result.Mirror == "" {
+		fmt.Println("registry mirror: not configured")
+	} else {
+		fmt.Printf("registry mirror: %s\nhealth endpoint: %s\nreachable: %t\n", result.Mirror, result.HealthURL, result.Reachable)
+	}
+	if result.Warning != "" {
+		fmt.Printf("warning: %s\n", result.Warning)
+	}
+	if result.Error != "" {
+		fmt.Printf("error: %s\n", result.Error)
+	}
+	return nil
 }
 
 func configureDockerMirror(args []string) error {

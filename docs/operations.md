@@ -18,6 +18,14 @@
 sudo image-cache docker configure --daemon-config /etc/docker/daemon.json --restart
 ```
 
+可以先执行只读探测，确认当前 mirror 和缓存节点健康接口：
+
+```sh
+image-cache docker probe --daemon-config /etc/docker/daemon.json
+```
+
+在 macOS 或 Windows Docker Desktop 上，如果结果显示 `127.0.0.1` 或 `localhost`，会提示 Docker daemon 位于虚拟机中。此时应使用 Docker daemon 能访问的宿主机地址，并再次执行 probe 验证。probe 不修改 daemon 配置，也不会重启 Docker。
+
 命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 会按平台选择管理器。Linux 使用 systemd，macOS 和 Windows 使用 Docker Desktop CLI，其他环境在找不到管理器时提示手动重启。
 
 Docker 官方的 `registry-mirrors` 只对 Docker Hub 生效。其他 Registry 需要显式使用缓存节点地址，或由 containerd/Podman 等运行时的 registry 配置完成。此命令不会写入 Docker daemon 不支持的通用 `registries` 字段。

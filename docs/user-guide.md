@@ -42,6 +42,14 @@ sudo systemctl restart docker.service
 sudo image-cache docker configure --restart
 ```
 
+修改前可以使用只读诊断：
+
+```sh
+image-cache docker probe
+```
+
+它会读取当前 `registry-mirrors`，请求 mirror 的 `/healthz`，并在 Docker Desktop 使用 loopback 地址时给出虚拟机网络提示。
+
 Linux 优先使用 `systemctl try-restart docker.service`。macOS 和 Windows 使用 `docker desktop restart`，适用于 Docker Desktop。没有可用的原生管理器时，命令会提示手动重启，不会假设当前系统是 Linux。
 
 Docker 官方的 `registry-mirrors` 只用于 Docker Hub。对于其他 Registry，请在镜像引用中使用缓存节点的 Registry 地址，或使用目标运行时自己的 registry 配置机制。CLI 不会写入 Docker daemon 不认识的通用 `registries` 字段。

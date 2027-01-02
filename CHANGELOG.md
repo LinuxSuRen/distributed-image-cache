@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 新增 `image-cache docker probe` 只读检查 Docker mirror 健康状态
 - 管理台新增受保护的上游 Registry 配置表单
 - 配置保存后原子写入文件并立即替换运行中的 Registry 路由
 - 配置编辑使用管理员令牌，前端不持久化令牌

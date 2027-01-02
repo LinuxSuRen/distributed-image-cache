@@ -2,6 +2,8 @@ package dockerdaemon
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,6 +49,41 @@ func TestConfigureMirrorPreservesSettingsAndIsIdempotent(t *testing.T) {
 		t.Fatal("second configure should be idempotent")
 	}
 }
+
+func TestProbeReadsMirrorAndChecksHealth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			t.Fatalf("unexpected probe path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "daemon.json")
+	if err := os.WriteFile(path, []byte(`{"registry-mirrors":["`+server.URL+`"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Probe(path, "linux", server.Client())
+	if err != nil || !result.Reachable || result.Warning != "" || result.Error != "" {
+		t.Fatalf("unexpected probe %#v err=%v", result, err)
+	}
+}
+
+func TestProbeWarnsForDesktopLoopbackMirror(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.json")
+	if err := os.WriteFile(path, []byte(`{"registry-mirrors":["http://127.0.0.1:5000"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Probe(path, "darwin", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
+	})})
+	if err != nil || result.Warning == "" || result.Reachable != true {
+		t.Fatalf("expected desktop warning %#v err=%v", result, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
 func TestConfigureMirrorCreatesMissingConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "daemon.json")
