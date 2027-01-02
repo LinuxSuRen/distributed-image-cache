@@ -58,7 +58,7 @@ curl http://127.0.0.1:5000/v2/
 
 ## 安装方式
 
-Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide.md)。查看版本：
+Release、Go 安装和容器运行方式请参阅 [使用说明](docs/user-guide.md)。Linux systemd 主机可以在仓库目录执行 `sudo ./deployments/install.sh`，安装脚本会根据当前配置生成可写路径 drop-in。查看版本：
 
 ```sh
 ./image-cache version

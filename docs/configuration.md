@@ -33,6 +33,8 @@ peers:
 
 如果启动时没有找到默认的 `configs/dev.yaml`，二进制会使用内置的单节点开发配置。该回退只适用于默认路径，显式传入的配置路径不存在时仍会报错。内置配置把数据放在当前目录的 `./data`，生产环境应显式指定配置文件。
 
+在 systemd 安装方式下，`deployments/install.sh` 会读取 `storage_path` 和 `raft_data_dir` 并生成可写路径 drop-in。修改这两个值后需要重新运行安装脚本，仅修改 YAML 不会放开 `ProtectSystem=strict` 的只读沙箱。详见 [部署与自动运维](operations.md#systemd-安装与可写路径)。
+
 ## Raspberry Pi 2B 配置
 
 仓库提供 `configs/raspberry-pi-2b.yaml`。Pi 节点需要把 `listen` 和 `raft_advertise` 改为局域网可访问地址。`listen` 使用 `0.0.0.0:5000` 时，管理台可从局域网浏览器打开，Docker mirror 仍然指向运行 Docker 的本机地址。

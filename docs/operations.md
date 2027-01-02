@@ -52,6 +52,58 @@ Docker 官方的 `registry-mirrors` 只对 Docker Hub 生效。其他 Registry �
 
 同一个缓存服务可以在配置文件中用 `upstreams` 为不同的缓存 Host 设置不同的上游 Registry。路由依据请求 Host 或受信任反向代理传入的 `X-Registry-Host`，未匹配时回到 `upstream`。Docker daemon 的 Docker Hub mirror 不携带原始 Registry 域名，所以多 Registry 场景应为每个上游使用一个指向缓存节点的 DNS 别名，并在镜像名称中使用该别名。
 
+## systemd 安装与可写路径
+
+`deployments/install.sh` 在安装二进制和单元文件时，会读取 `CONFIG_DIR/config.yaml` 中当前的 `storage_path` 和 `raft_data_dir`，生成 `/etc/systemd/system/image-cache.service.d/10-runtime-paths.conf`，把存储路径、Raft 数据目录、配置目录和默认数据目录加入 `ReadWritePaths`：
+
+```ini
+[Service]
+ReadWritePaths="/var/lib/image-cache"
+ReadWritePaths="/var/lib/image-cache/raft"
+ReadWritePaths="/etc/image-cache"
+```
+
+安装脚本同时会：
+
+- 创建 `storage_path` 和 `raft_data_dir`，并把目录及其内容交给 `image-cache` 服务用户；
+- 把配置目录设置为 `root:image-cache 0770`、配置文件设置为 `root:image-cache 0640`，让服务可以原子替换配置，同时配置文件不对全局可读；
+- 保持单元原有的 `ProtectSystem=strict`，不会通过关闭沙箱来换取写权限。
+
+修改 `storage_path` 或 `raft_data_dir` 后，只改配置不会更新 systemd 的可写路径。请重新运行安装脚本，脚本会刷新 drop-in、重启 `image-cache.service` 并让新路径立即生效：
+
+```sh
+sudo ./deployments/install.sh
+systemctl cat image-cache.service
+```
+
+`storage_path` 和 `raft_data_dir` 建议始终使用绝对路径。相对路径按 systemd 系统服务的工作目录 `/` 解析；安装脚本会对解析后的目录执行 `chown -R image-cache:image-cache`，因此不要把它们指向 `/etc`、`/var` 这类共享系统目录，也不要让数据目录包含配置目录。
+
+可以用以下步骤手工验证安装结果：
+
+```sh
+# 1. 确认 drop-in 已包含当前配置的存储目录
+systemctl cat image-cache.service | grep ReadWritePaths
+
+# 2. 检查 systemd 单元和 drop-in 的语法
+systemd-analyze verify /etc/systemd/system/image-cache.service
+
+# 3. 确认服务用户对实际存储目录可写（替换为你的 storage_path）
+sudo -u image-cache test -w /mnt/usb/image-cache && echo writable
+
+# 4. 验证管理台可以保存上游配置（令牌需要与服务端一致）
+curl -fsS -X PUT http://127.0.0.1:5000/api/config \
+  -H "Authorization: Bearer $IMAGE_CACHE_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"upstream":"https://registry-1.docker.io","upstreams":{}}'
+
+# 5. 检查配置目录和文件权限
+ls -ld /etc/image-cache /etc/image-cache/config.yaml
+```
+
+管理台保存成功时，`/etc/image-cache/config.yaml` 的属主可能变为 `image-cache:image-cache`，但权限仍为 `0640`；重新运行安装脚本会恢复为 `root:image-cache`。保存失败时，管理 API 只返回稳定错误码和可读提示，不包含内部路径，详细错误记录在 `journalctl -u image-cache.service` 中。配置格式或字段校验失败（例如上游 URL 或域名映射非法）返回 `400` 和 `invalid_config` 以及通用可读提示；持久化失败返回 `500` 和 `config_save_failed`；配置已写入但未能立即应用时返回 `config_apply_failed`。
+
+如果安装脚本报错称运行目录包含配置目录，或提示 `systemd path must not contain ':'`，请换用一个独立的存储目录，或调整包含 systemd 不支持字符的路径后重新运行。
+
 ## 缓存条目管理
 
 可以使用 CLI 查看当前节点最近访问的 blob。默认连接本机管理台：
