@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 修复容器镜像启动：内置容器配置监听 `0.0.0.0:5000`，缓存与 Raft 数据写入 `/var/lib/image-cache` 卷
+- CI 新增容器构建、宿主访问和卷数据冒烟测试
 - 修复修改默认上游或 `upstreams` 后 manifest 仍命中旧上游缓存的问题，manifest 缓存键现在包含上游 URL
 - 新增 manifest 缓存 TTL 清理与 `max_cache_bytes` 容量回收，并计入 `/api/overview` 与 Prometheus 指标
 - 修复 `/api/peers` 变慢时管理台停在“连接中”的问题，各区块独立超时并展示降级错误
