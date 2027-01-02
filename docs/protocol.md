@@ -57,5 +57,6 @@ P2P blob endpoint支持标准 HTTP `Range` 请求。节点可以从中断位置�
 
 Prometheus 指标包括 `image_cache_blob_hits_total`、`image_cache_blob_misses_total` 和 `image_cache_blob_hit_ratio`，用于判断缓存是否有效以及回源压力是否异常。`image_cache_bytes` 表示 blob 与 manifest 的总占用，`image_cache_blob_bytes`、`image_cache_manifest_bytes` 和 `image_cache_manifest_count` 提供拆分统计。
 
-- `GET /api/peers` 探测配置的 peer blob 服务，返回健康状态、HTTP 状态码、延迟、自适应选择次数、失败次数、熔断状态和最近一次拉取错误
+- `GET /api/peers` 探测配置的 peer blob 服务，按路由聚合返回健康状态、HTTP 状态码、延迟、自适应选择次数、失败次数、熔断状态和最近一次拉取错误，响应保持 `{"data":{"items":[...]}}` 结构
+- `/api/peers` 的每个条目带 `route` 和 `upstream`：默认路由的 `route` 为 `default`，`upstreams` 路由使用其缓存 Host 别名；`upstream` 是对应的上游 URL。同一 peer URL 在不同路由下分别返回独立统计
 - `GET /cache/v1/health` 是节点间的轻量健康探针，也遵循 `cluster_token`

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 修复 `/api/peers` 只返回默认上游 peer 统计的问题，现在按路由聚合默认与 `upstreams` 路由的 peer 健康数据，并带 `route`、`upstream` 维度
 - systemd 安装脚本根据 `storage_path`、`raft_data_dir` 和配置目录生成 `ReadWritePaths` drop-in，并授予配置目录受控写权限
 - 管理台保存配置失败时只返回稳定错误码和可读提示，内部路径等细节写入服务日志
 - 修复容器镜像启动：内置容器配置监听 `0.0.0.0:5000`，缓存与 Raft 数据写入 `/var/lib/image-cache` 卷

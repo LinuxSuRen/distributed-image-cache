@@ -148,7 +148,7 @@ blob 是按 digest 原子提交的临时文件。下载中断时临时文件会�
 
 当前版本的 Leader 广播不承担共识，Raft 状态仍然是选举权威。P2P provider 使用带 Range 支持的 HTTP blob 传输，并在本节点内按上游 Registry 和 repository 记录 peer 结果。
 
-连续 3 次网络错误或非 404 的 peer 请求失败会打开 30 秒临时熔断。普通的 blob 未命中不会熔断 peer，因为未缓存某个 digest 不代表节点无法访问上游。后续请求会优先使用已有成功记录的 peer，并在剩余 peer 失败后回退到上游。熔断状态只保存在进程内，重启后会重新学习。`/api/peers` 的 `success_count`、`failure_count`、`circuit_open` 和 `last_fetch_error` 字段可用于排查 issue #8 中的网络差异。
+连续 3 次网络错误或非 404 的 peer 请求失败会打开 30 秒临时熔断。普通的 blob 未命中不会熔断 peer，因为未缓存某个 digest 不代表节点无法访问上游。后续请求会优先使用已有成功记录的 peer，并在剩余 peer 失败后回退到上游。熔断状态只保存在进程内，重启后会重新学习。`/api/peers` 按默认路由和各个 `upstreams` 路由分别返回 peer 条目，以 `route` 区分（默认路由为 `default`，其余为缓存 Host 别名）并附带对应的 `upstream` URL；`success_count`、`failure_count`、`circuit_open` 和 `last_fetch_error` 按路由独立统计，可用于排查 issue #8 中的网络差异。
 
 ## 重启和 Raft 数据恢复
 
