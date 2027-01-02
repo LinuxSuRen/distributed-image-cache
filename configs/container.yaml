@@ -1,0 +1,22 @@
+# Container profile used by the Docker image. The service listens on all
+# interfaces so published ports are reachable, and keeps cache and Raft data on
+# the /var/lib/image-cache volume. Raft stays on loopback for the single-node
+# default; multi-node deployments should provide their own profile with unique
+# node_id/cluster_id and a reachable raft_bind/raft_advertise.
+listen: "0.0.0.0:5000"
+peer_listen: "0.0.0.0:7947"
+upstream: "https://registry-1.docker.io"
+storage_path: "/var/lib/image-cache"
+cache_ttl: "10m"
+gc_interval: "30m"
+max_cache_bytes: 10737418240
+node_id: "container-node"
+cluster_id: "container-cluster"
+raft_bind: "127.0.0.1:7949"
+raft_advertise: "127.0.0.1:7949"
+control_peers: []
+raft_data_dir: "/var/lib/image-cache/raft"
+bootstrap: true
+broadcast_address: "255.255.255.255:7948"
+broadcast_interval: "3s"
+peers: []

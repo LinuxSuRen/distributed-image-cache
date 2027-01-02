@@ -31,6 +31,9 @@ func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
 	if cfg.Listen != "127.0.0.1:5000" || cfg.Upstream != "https://registry-1.docker.io" || !cfg.Bootstrap {
 		t.Fatalf("unexpected embedded default: %#v", cfg)
 	}
+	if cfg.StoragePath != "./data" || cfg.RaftDataDir != "./data/raft" {
+		t.Fatalf("embedded default data paths changed: %#v", cfg)
+	}
 }
 
 func TestLoadWithDefaultFallsBackWhenStartedOutsideRepository(t *testing.T) {
