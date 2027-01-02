@@ -2,8 +2,12 @@ package p2p
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linuxsuren/distributed-image-cache/pkg/provider"
 )
 
 type Source struct {
@@ -19,6 +25,7 @@ type Source struct {
 	client   *http.Client
 	token    string
 	registry string
+	timeout  time.Duration
 
 	mu     sync.Mutex
 	health map[string]*peerHealth
@@ -28,6 +35,12 @@ const (
 	peerCircuitFailureThreshold = 3
 	peerCircuitCooldown         = 30 * time.Second
 	maxPeerHealthEntries        = 1024
+	// DefaultPeerTimeout is used when no explicit peer timeout is supplied.
+	DefaultPeerTimeout = 5 * time.Second
+	// healthScopeRepository is a reserved empty repository used only to make
+	// health probe failures visible in the aggregate snapshot. Selection for
+	// real repositories keeps its own independent state.
+	healthScopeRepository = ""
 )
 
 type peerHealth struct {
@@ -48,17 +61,30 @@ type peerHTTPError struct {
 func (e peerHTTPError) Error() string { return e.text }
 
 func NewSource(peers []string, tokens ...string) *Source {
-	return newSource(peers, "", tokens...)
+	return NewSourceWithTimeout(peers, DefaultPeerTimeout, tokens...)
+}
+
+// NewSourceWithTimeout creates a peer source with a short timeout for health
+// probes, TCP/TLS setup and response headers. Large blob bodies keep streaming
+// without this short deadline.
+func NewSourceWithTimeout(peers []string, timeout time.Duration, tokens ...string) *Source {
+	return newSource(peers, "", timeout, tokens...)
 }
 
 // NewSourceForRegistry creates a peer source whose adaptive state is scoped to
 // one upstream registry. A separate state bucket is kept for every repository
 // so a peer that fails for one image path does not get penalized globally.
 func NewSourceForRegistry(peers []string, registry string, tokens ...string) *Source {
-	return newSource(peers, registry, tokens...)
+	return NewSourceForRegistryWithTimeout(peers, registry, DefaultPeerTimeout, tokens...)
 }
 
-func newSource(peers []string, registry string, tokens ...string) *Source {
+// NewSourceForRegistryWithTimeout is NewSourceForRegistry with an explicit
+// peer timeout.
+func NewSourceForRegistryWithTimeout(peers []string, registry string, timeout time.Duration, tokens ...string) *Source {
+	return newSource(peers, registry, timeout, tokens...)
+}
+
+func newSource(peers []string, registry string, timeout time.Duration, tokens ...string) *Source {
 	normalized := make([]string, 0, len(peers))
 	for _, peer := range peers {
 		peer = strings.TrimRight(strings.TrimSpace(peer), "/")
@@ -70,13 +96,32 @@ func newSource(peers []string, registry string, tokens ...string) *Source {
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
+	if timeout <= 0 {
+		timeout = DefaultPeerTimeout
+	}
 	return &Source{
 		peers:    normalized,
-		client:   &http.Client{Timeout: 10 * time.Minute},
+		client:   newPeerHTTPClient(timeout),
 		token:    token,
 		registry: strings.TrimRight(strings.TrimSpace(registry), "/"),
+		timeout:  timeout,
 		health:   make(map[string]*peerHealth),
 	}
+}
+
+func newPeerHTTPClient(timeout time.Duration) *http.Client {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if ok {
+		transport = transport.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = timeout
+	transport.ResponseHeaderTimeout = timeout
+	// Keep a long upper bound for blob bodies. Connection setup and response
+	// headers are bounded by the much shorter transport timeouts above.
+	return &http.Client{Transport: transport, Timeout: 10 * time.Minute}
 }
 
 const chunkSize int64 = 8 << 20
@@ -88,9 +133,7 @@ func (s *Source) FetchBlob(ctx context.Context, repository, digest string) (io.R
 	attempted := 0
 	for _, peer := range peers {
 		attempted++
-		started := time.Now()
-		reader, err := s.fetchPeer(ctx, peer, digest)
-		s.recordResult(repository, peer, time.Since(started), err)
+		reader, err := (peerBlobSource{source: s, repository: repository, peer: peer}).FetchBlob(ctx, repository, digest)
 		if err == nil {
 			return reader, nil
 		}
@@ -103,6 +146,119 @@ func (s *Source) FetchBlob(ctx context.Context, repository, digest string) (io.R
 		lastErr = fmt.Errorf("no peer has blob %s", digest)
 	}
 	return nil, lastErr
+}
+
+// SourcesFor exposes one candidate per peer in the current repository-scoped
+// preference order. The proxy can retry another peer after a payload
+// verification failure before falling back to the upstream.
+func (s *Source) SourcesFor(repository string) []provider.BlobSource {
+	peers := s.orderedPeers(repository)
+	result := make([]provider.BlobSource, 0, len(peers))
+	for _, peer := range peers {
+		result = append(result, peerBlobSource{source: s, repository: repository, peer: peer})
+	}
+	return result
+}
+
+type peerBlobSource struct {
+	source     *Source
+	repository string
+	peer       string
+}
+
+func (p peerBlobSource) FetchBlob(ctx context.Context, _ string, digest string) (io.ReadCloser, error) {
+	started := time.Now()
+	reader, err := p.source.fetchPeer(ctx, p.peer, digest)
+	if err != nil {
+		p.source.recordResult(p.repository, p.peer, time.Since(started), err)
+		return nil, err
+	}
+	return &verifiedBlobReader{
+		source:     p.source,
+		repository: p.repository,
+		peer:       p.peer,
+		digest:     digest,
+		started:    started,
+		body:       reader,
+		hasher:     sha256.New(),
+	}, nil
+}
+
+// verifiedBlobReader hashes the payload while the caller consumes it. A peer
+// success is recorded only after EOF and a matching digest; corrupted,
+// truncated or abandoned transfers are recorded as peer failures.
+type verifiedBlobReader struct {
+	source     *Source
+	repository string
+	peer       string
+	digest     string
+	started    time.Time
+	body       io.ReadCloser
+	hasher     hash.Hash
+
+	mu        sync.Mutex
+	finished  bool
+	readBytes int64
+}
+
+func (r *verifiedBlobReader) Read(buffer []byte) (int, error) {
+	n, err := r.body.Read(buffer)
+	if n > 0 {
+		_, _ = r.hasher.Write(buffer[:n])
+		r.mu.Lock()
+		r.readBytes += int64(n)
+		r.mu.Unlock()
+	}
+	if err == nil {
+		return n, nil
+	}
+	if err == io.EOF {
+		if finishErr := r.finish(nil); finishErr != nil {
+			return n, finishErr
+		}
+		return n, io.EOF
+	}
+	r.finish(err)
+	return n, err
+}
+
+func (r *verifiedBlobReader) Close() error {
+	closeErr := r.body.Close()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finished {
+		return closeErr
+	}
+	if r.readBytes > 0 {
+		r.finishLocked(fmt.Errorf("peer %s blob read was closed after %d bytes", r.peer, r.readBytes))
+		return closeErr
+	}
+	// The caller may have stopped without reading any payload (for example
+	// because another request populated the local CAS first). There is not
+	// enough evidence to count this as either a success or a failure.
+	r.finished = true
+	return closeErr
+}
+
+func (r *verifiedBlobReader) finish(readErr error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finished {
+		return nil
+	}
+	return r.finishLocked(readErr)
+}
+
+func (r *verifiedBlobReader) finishLocked(readErr error) error {
+	r.finished = true
+	if readErr == nil {
+		got := "sha256:" + hex.EncodeToString(r.hasher.Sum(nil))
+		if got != r.digest {
+			readErr = fmt.Errorf("peer %s returned blob digest %s, want %s", r.peer, got, r.digest)
+		}
+	}
+	r.source.recordResult(r.repository, r.peer, time.Since(r.started), readErr)
+	return readErr
 }
 
 type orderedPeer struct {
@@ -379,37 +535,80 @@ type PeerStatus struct {
 	Error          string `json:"error,omitempty"`
 }
 
+// Health probes every peer concurrently. Each probe is bounded by the
+// configured peer timeout, so unreachable peers do not accumulate delay.
 func (s *Source) Health(ctx context.Context) []PeerStatus {
-	result := make([]PeerStatus, 0, len(s.peers))
-	for _, peer := range s.peers {
-		started := time.Now()
-		status := PeerStatus{URL: peer}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, peer+"/cache/v1/health", nil)
-		if err == nil && s.token != "" {
-			req.Header.Set("Authorization", "Bearer "+s.token)
-		}
-		if err != nil {
-			status.Error = err.Error()
-			s.addHealthSnapshot(&status, peer)
-			result = append(result, status)
-			continue
-		}
-		response, requestErr := s.client.Do(req)
-		status.LatencyMS = time.Since(started).Milliseconds()
-		if requestErr != nil {
-			status.Error = requestErr.Error()
-			s.addHealthSnapshot(&status, peer)
-			result = append(result, status)
-			continue
-		}
-		status.StatusCode = response.StatusCode
-		status.Healthy = response.StatusCode == http.StatusOK
-		_ = response.Body.Close()
-		s.addHealthSnapshot(&status, peer)
-		result = append(result, status)
+	result := make([]PeerStatus, len(s.peers))
+	var wg sync.WaitGroup
+	for index, peer := range s.peers {
+		wg.Add(1)
+		go func(index int, peer string) {
+			defer wg.Done()
+			result[index] = s.probeHealth(ctx, peer)
+		}(index, peer)
+	}
+	wg.Wait()
+	for index := range result {
+		s.addHealthSnapshot(&result[index], result[index].URL)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].URL < result[j].URL })
 	return result
+}
+
+func (s *Source) probeHealth(ctx context.Context, peer string) PeerStatus {
+	started := time.Now()
+	status := PeerStatus{URL: peer}
+	probeCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(probeCtx, http.MethodGet, peer+"/cache/v1/health", nil)
+	if err != nil {
+		status.Error = err.Error()
+		s.recordHealthResult(peer, time.Since(started), err)
+		return status
+	}
+	s.setToken(request)
+	response, requestErr := s.client.Do(request)
+	status.LatencyMS = time.Since(started).Milliseconds()
+	if requestErr != nil {
+		status.Error = requestErr.Error()
+		s.recordHealthResult(peer, time.Since(started), requestErr)
+		return status
+	}
+	status.StatusCode = response.StatusCode
+	status.Healthy = response.StatusCode == http.StatusOK
+	statusText := response.Status
+	_ = response.Body.Close()
+	if status.Healthy {
+		s.recordHealthSuccess(peer, time.Since(started))
+		return status
+	}
+	healthErr := fmt.Errorf("peer %s health returned %s", peer, statusText)
+	s.recordHealthResult(peer, time.Since(started), healthErr)
+	return status
+}
+
+// recordHealthResult records probe failures under an empty repository scope.
+// The aggregate health snapshot includes that scope, while orderedPeers only
+// reads real repository scopes, so probe failures cannot change the existing
+// per-repository selection order.
+func (s *Source) recordHealthResult(peer string, latency time.Duration, err error) {
+	s.recordResult(healthScopeRepository, peer, latency, err)
+}
+
+// recordHealthSuccess clears a previous probe failure and circuit without
+// incrementing success_count. Only a fully validated blob fetch is a success.
+func (s *Source) recordHealthSuccess(peer string, latency time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.health[s.healthKey(healthScopeRepository, peer)]
+	if state == nil {
+		return
+	}
+	state.lastUsed = time.Now()
+	state.lastLatency = latency
+	state.consecutiveErr = 0
+	state.lastError = ""
+	state.openUntil = time.Time{}
 }
 
 func (s *Source) addHealthSnapshot(status *PeerStatus, peer string) {

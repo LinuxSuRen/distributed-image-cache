@@ -2,7 +2,7 @@
 
 ## Docker daemon
 
-安装后将本机代理加入 `/etc/docker/daemon.json`：
+安装后将本机代理加入 Docker daemon 配置：Linux 为 `/etc/docker/daemon.json`，macOS/Windows Docker Desktop 为 `~/.docker/daemon.json`：
 
 ```json
 {"registry-mirrors":["http://127.0.0.1:5000"]}
@@ -12,30 +12,40 @@
 
 ## Docker daemon 配置
 
-节点服务启动不会改写 Docker 配置。安装后可以直接使用 CLI 子命令：
+节点服务启动不会改写 Docker 配置。安装后可以直接使用 CLI 子命令。默认路径按平台选择，Linux 为 `/etc/docker/daemon.json`，macOS/Windows Docker Desktop 为 `~/.docker/daemon.json`，也可以用 `--daemon-config` 显式指定：
 
 ```sh
+# Linux
 sudo image-cache docker configure --daemon-config /etc/docker/daemon.json --restart
+
+# Docker Desktop，默认路径已是 ~/.docker/daemon.json，不需要 sudo
+image-cache docker configure --restart
 ```
 
 可以先执行只读探测，确认当前 mirror 和缓存节点健康接口：
 
 ```sh
+image-cache docker probe
+# 或显式指定路径
 image-cache docker probe --daemon-config /etc/docker/daemon.json
 ```
 
 在 macOS 或 Windows Docker Desktop 上，如果结果显示 `127.0.0.1` 或 `localhost`，会提示 Docker daemon 位于虚拟机中。此时应使用 Docker daemon 能访问的宿主机地址，并再次执行 probe 验证。probe 不修改 daemon 配置，也不会重启 Docker。
 
+`host.docker.internal` 和 `gateway.docker.internal` 是 Docker Desktop VM/容器网络内的宿主机别名，无法从宿主机验证。probe 在 macOS/Windows 上遇到这类地址时会跳过健康请求，输出 `reachable: skipped (Docker Desktop VM network)`，并用 `verification` 给出容器内验证命令。Linux 上 probe 仍会按原行为直接请求该地址。
+
 恢复步骤可以按这个顺序执行：
 
 ```sh
 # 让缓存服务监听局域网地址后，写入 Docker Desktop 可访问的地址
+image-cache docker configure --mirror http://<host-reachable-address>:5000 --restart
+image-cache docker probe
+# 需要时仍可显式指定路径
 image-cache docker configure --daemon-config ~/.docker/daemon.json \
   --mirror http://<host-reachable-address>:5000 --restart
-image-cache docker probe --daemon-config ~/.docker/daemon.json
 ```
 
-`<host-reachable-address>` 可以是 Docker Desktop 支持的宿主机别名，也可以是局域网 IP。probe 显示 `reachable: true` 后再执行 `docker pull`。如果使用 HTTP mirror，还需要在 Docker daemon 的 `insecure-registries` 中配置同一个地址，生产环境建议使用 HTTPS。
+`<host-reachable-address>` 可以是 Docker Desktop 支持的宿主机别名，也可以是局域网 IP。probe 显示 `reachable: true` 后再执行 `docker pull`；显示 `reachable: skipped` 时，请按 `verification` 的容器内命令验证。如果使用 HTTP mirror，还需要在 Docker daemon 的 `insecure-registries` 中配置同一个地址，生产环境建议使用 HTTPS。
 
 ### Docker mirror probe 验证矩阵
 
@@ -44,6 +54,7 @@ image-cache docker probe --daemon-config ~/.docker/daemon.json
 | Linux + systemd | `http://127.0.0.1:5000` | `reachable: true` | 直接重启 Docker daemon 后拉取镜像 |
 | macOS Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
 | Windows Docker Desktop | `http://127.0.0.1:5000` | loopback VM warning | 改用 Docker Desktop 可访问的宿主机别名或局域网 IP |
+| macOS/Windows Docker Desktop | `http://host.docker.internal:5000` 或 `http://gateway.docker.internal:5000` | `reachable: skipped (Docker Desktop VM network)` | 按 `verification` 提示在容器内验证 |
 | 任意系统 | 不可达地址 | `reachable: false` | 检查缓存监听地址、端口、防火墙和 TLS/HTTP 配置 |
 
 命令会保留现有 JSON 字段，重复执行不会添加重复 mirror。`--restart` 会按平台选择管理器。Linux 使用 systemd，macOS 和 Windows 使用 Docker Desktop CLI，其他环境在找不到管理器时提示手动重启。

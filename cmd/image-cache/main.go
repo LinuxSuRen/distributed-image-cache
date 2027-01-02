@@ -86,7 +86,7 @@ func main() {
 
 func runDockerCommand(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: image-cache docker configure [--daemon-config /etc/docker/daemon.json] [--mirror URL] [--restart]")
+		return errors.New("usage: image-cache docker configure [--daemon-config PATH] [--mirror URL] [--restart]")
 	}
 	switch args[0] {
 	case "configure", "configure-mirror", "mirror":
@@ -98,11 +98,23 @@ func runDockerCommand(args []string) error {
 	}
 }
 
-func probeDockerMirror(args []string) error {
-	flags := flag.NewFlagSet("image-cache docker probe", flag.ContinueOnError)
+func newDockerDaemonFlagSet(name string) (*flag.FlagSet, *string, error) {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	path := flags.String("daemon-config", dockerdaemon.DefaultConfigPath, "Docker daemon JSON path")
-	flags.StringVar(path, "config", dockerdaemon.DefaultConfigPath, "alias for --daemon-config")
+	defaultPath, err := dockerdaemon.DefaultConfigPath(runtime.GOOS)
+	if err != nil {
+		return nil, nil, err
+	}
+	path := flags.String("daemon-config", defaultPath, "Docker daemon JSON path")
+	flags.StringVar(path, "config", defaultPath, "alias for --daemon-config")
+	return flags, path, nil
+}
+
+func probeDockerMirror(args []string) error {
+	flags, path, err := newDockerDaemonFlagSet("image-cache docker probe")
+	if err != nil {
+		return err
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -120,10 +132,18 @@ func probeDockerMirror(args []string) error {
 	if result.Mirror == "" {
 		fmt.Println("registry mirror: not configured")
 	} else {
-		fmt.Printf("registry mirror: %s\nhealth endpoint: %s\nreachable: %t\n", result.Mirror, result.HealthURL, result.Reachable)
+		fmt.Printf("registry mirror: %s\nhealth endpoint: %s\n", result.Mirror, result.HealthURL)
+		if result.Skipped {
+			fmt.Println("reachable: skipped (Docker Desktop VM network)")
+		} else {
+			fmt.Printf("reachable: %t\n", result.Reachable)
+		}
 	}
 	if result.Warning != "" {
 		fmt.Printf("warning: %s\n", result.Warning)
+	}
+	if result.Verification != "" {
+		fmt.Printf("verification: %s\n", result.Verification)
 	}
 	if result.Error != "" {
 		fmt.Printf("error: %s\n", result.Error)
@@ -132,10 +152,10 @@ func probeDockerMirror(args []string) error {
 }
 
 func configureDockerMirror(args []string) error {
-	flags := flag.NewFlagSet("image-cache docker configure", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	path := flags.String("daemon-config", dockerdaemon.DefaultConfigPath, "Docker daemon JSON path")
-	flags.StringVar(path, "config", dockerdaemon.DefaultConfigPath, "alias for --daemon-config")
+	flags, path, err := newDockerDaemonFlagSet("image-cache docker configure")
+	if err != nil {
+		return err
+	}
 	mirror := flags.String("mirror", dockerdaemon.DefaultMirror, "registry mirror URL")
 	restart := flags.Bool("restart", false, "restart Docker using the platform-native manager after updating the configuration")
 	if err := flags.Parse(args); err != nil {
@@ -394,7 +414,7 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 	if err != nil {
 		return registry.Route{}, nil, nil, err
 	}
-	peers := p2p.NewSourceForRegistry(cfg.Peers, cfg.Upstream, cfg.ClusterToken)
+	peers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, cfg.Upstream, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 	defaultRoute := registry.Route{Name: "default", Client: upstream, Source: registry.FallbackSource{First: peers, Second: registry.UpstreamSource{Client: upstream}}}
 	routes := make(map[string]registry.Route, len(cfg.Upstreams))
 	for domain, endpoint := range cfg.Upstreams {
@@ -402,7 +422,7 @@ func buildRegistryRoutes(cfg config.Config) (registry.Route, map[string]registry
 		if err != nil {
 			return registry.Route{}, nil, nil, fmt.Errorf("configure upstream for %s: %w", domain, err)
 		}
-		routePeers := p2p.NewSourceForRegistry(cfg.Peers, endpoint, cfg.ClusterToken)
+		routePeers := p2p.NewSourceForRegistryWithTimeout(cfg.Peers, endpoint, cfg.PeerTimeoutDuration(), cfg.ClusterToken)
 		routes[domain] = registry.Route{Client: client, Source: registry.FallbackSource{First: routePeers, Second: registry.UpstreamSource{Client: client}}}
 	}
 	return defaultRoute, routes, peers, nil

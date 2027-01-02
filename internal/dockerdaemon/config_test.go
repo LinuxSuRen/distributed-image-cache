@@ -2,12 +2,95 @@ package dockerdaemon
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestDefaultConfigPath(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{goos: "linux", want: LinuxDefaultConfigPath},
+		{goos: "darwin", want: filepath.Join(home, ".docker", "daemon.json")},
+		{goos: "windows", want: filepath.Join(home, ".docker", "daemon.json")},
+		{goos: "freebsd", want: LinuxDefaultConfigPath},
+		{goos: "", want: LinuxDefaultConfigPath},
+	}
+	for _, item := range cases {
+		t.Run(item.goos, func(t *testing.T) {
+			got, err := defaultConfigPath(item.goos, func() (string, error) { return home, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != item.want {
+				t.Fatalf("defaultConfigPath(%q)=%q, want %q", item.goos, got, item.want)
+			}
+		})
+	}
+}
+
+func TestDefaultConfigPathResolvesUserHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, goos := range []string{"darwin", "windows"} {
+		got, err := DefaultConfigPath(goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(home, ".docker", "daemon.json")
+		if got != want {
+			t.Fatalf("DefaultConfigPath(%q)=%q, want %q", goos, got, want)
+		}
+	}
+}
+
+func TestDefaultConfigPathHomeErrors(t *testing.T) {
+	if got, err := defaultConfigPath("linux", func() (string, error) { return "", errors.New("home unavailable") }); err != nil || got != LinuxDefaultConfigPath {
+		t.Fatalf("Linux should not require a home directory: path=%q err=%v", got, err)
+	}
+	for _, goos := range []string{"darwin", "windows"} {
+		if _, err := defaultConfigPath(goos, func() (string, error) { return "", errors.New("home unavailable") }); err == nil {
+			t.Fatalf("%s should report home directory errors", goos)
+		}
+		if _, err := defaultConfigPath(goos, func() (string, error) { return "", nil }); err == nil {
+			t.Fatalf("%s should reject an empty home directory", goos)
+		}
+	}
+}
+
+func TestProbeUsesDockerDesktopDefaultConfigPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	directory := filepath.Join(home, ".docker")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	path := filepath.Join(directory, "daemon.json")
+	if err := os.WriteFile(path, []byte(`{"registry-mirrors":["`+server.URL+`"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Probe("", "darwin", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Path != path || !result.Reachable || !strings.Contains(result.Warning, "Docker Desktop") {
+		t.Fatalf("unexpected probe %#v", result)
+	}
+}
 
 func TestConfigureMirrorPreservesSettingsAndIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daemon.json")
@@ -78,6 +161,91 @@ func TestProbeWarnsForDesktopLoopbackMirror(t *testing.T) {
 	})})
 	if err != nil || result.Warning == "" || result.Reachable != true {
 		t.Fatalf("expected desktop warning %#v err=%v", result, err)
+	}
+}
+
+func TestProbeSkipsDockerDesktopHostAliases(t *testing.T) {
+	cases := []struct {
+		name   string
+		goos   string
+		mirror string
+		host   string
+	}{
+		{name: "darwin host", goos: "darwin", mirror: "http://host.docker.internal:5000", host: "host.docker.internal"},
+		{name: "windows host", goos: "windows", mirror: "http://host.docker.internal:5000", host: "host.docker.internal"},
+		{name: "darwin gateway", goos: "darwin", mirror: "http://gateway.docker.internal:5000", host: "gateway.docker.internal"},
+		{name: "windows gateway", goos: "windows", mirror: "http://gateway.docker.internal:5000", host: "gateway.docker.internal"},
+		{name: "case and trailing dot", goos: "darwin", mirror: "http://HOST.Docker.Internal.:5000", host: "host.docker.internal"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "daemon.json")
+			config := fmt.Sprintf(`{"registry-mirrors":[%q]}`, item.mirror)
+			if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			requested := false
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				requested = true
+				return nil, errors.New("health request must not be sent")
+			})}
+			result, err := Probe(path, item.goos, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if requested {
+				t.Fatal("probe must not request Docker Desktop host aliases from the host")
+			}
+			if !result.Skipped || result.Reachable || result.Error != "" {
+				t.Fatalf("expected skipped probe %#v", result)
+			}
+			if !strings.Contains(result.Warning, "Docker Desktop") {
+				t.Fatalf("warning should explain the Docker Desktop VM network: %#v", result)
+			}
+			expected := "--add-host=" + item.host + ":host-gateway"
+			if !strings.Contains(result.Verification, expected) || !strings.Contains(result.Verification, result.HealthURL) {
+				t.Fatalf("verification should contain %q and %q: %#v", expected, result.HealthURL, result)
+			}
+		})
+	}
+}
+
+func TestProbeRequestsDockerDesktopHostAliasOnLinux(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daemon.json")
+	if err := os.WriteFile(path, []byte(`{"registry-mirrors":["http://host.docker.internal:5000"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name        string
+		response    *http.Response
+		requestErr  error
+		reachable   bool
+		errorString bool
+	}{
+		{name: "reachable", response: &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, reachable: true},
+		{name: "request failure", requestErr: errors.New("dial tcp: lookup host.docker.internal: no such host"), errorString: true},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			requestedURL := ""
+			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				requestedURL = request.URL.String()
+				return item.response, item.requestErr
+			})}
+			result, err := Probe(path, "linux", client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if requestedURL != "http://host.docker.internal:5000/healthz" {
+				t.Fatalf("Linux should still request the mirror health endpoint, got %q", requestedURL)
+			}
+			if result.Skipped || result.Reachable != item.reachable || (result.Error != "") != item.errorString {
+				t.Fatalf("unexpected Linux probe %#v", result)
+			}
+			if result.Warning != "" || result.Verification != "" {
+				t.Fatalf("Linux probe should not emit Docker Desktop alias guidance: %#v", result)
+			}
+		})
 	}
 }
 

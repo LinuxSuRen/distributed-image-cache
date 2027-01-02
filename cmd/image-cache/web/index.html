@@ -26,7 +26,7 @@
         <div>
           <p class="eyebrow">节点概览</p>
           <h2 id="overviewTitle">缓存服务运行状态</h2>
-          <p class="lede">集中查看当前节点、Leader 选举和本地 blob 缓存。数据每 5 秒自动刷新。</p>
+          <p class="lede">集中查看当前节点、Leader 选举和本地 blob 缓存。数据自动刷新，单个接口超时只会影响对应区块。</p>
         </div>
         <button id="refreshButton" class="button button--primary" type="button">立即刷新</button>
       </section>
@@ -81,20 +81,20 @@
       </section>
       <section class="panel cache-panel">
         <div class="panel-heading"><div><p class="eyebrow">数据通道</p><h3>Peer 健康</h3></div><span class="muted">HTTP 探测</span></div>
-        <div class="table-wrap"><table class="blob-table"><thead><tr><th>Peer</th><th>状态</th><th>延迟</th></tr></thead><tbody id="peerRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table></div>
+        <div class="table-wrap"><table class="blob-table"><thead><tr><th>Peer</th><th>状态</th><th>延迟</th></tr></thead><tbody id="peerRows"><tr><td colspan="3" class="empty state-cell">正在加载 Peer 状态…</td></tr></tbody></table></div>
       </section>
 
       <section class="panel cache-panel">
         <div class="panel-heading"><div><p class="eyebrow">集群成员</p><h3>节点列表</h3></div><span class="muted">Raft 成员</span></div>
         <div class="table-wrap">
-          <table class="blob-table"><thead><tr><th>节点</th><th>地址</th><th>角色</th></tr></thead><tbody id="nodeRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table>
+          <table class="blob-table"><thead><tr><th>节点</th><th>地址</th><th>角色</th></tr></thead><tbody id="nodeRows"><tr><td colspan="3" class="empty state-cell">正在加载集群节点…</td></tr></tbody></table>
         </div>
       </section>
 
       <section class="panel cache-panel">
         <div class="panel-heading"><div><p class="eyebrow">最近访问</p><h3>缓存 Blob</h3></div><span class="muted">显示最近 20 条</span></div>
         <div class="table-wrap">
-          <table class="blob-table"><thead><tr><th>Digest</th><th>大小</th><th>最近访问</th></tr></thead><tbody id="blobRows"><tr><td colspan="3" class="empty">加载中</td></tr></tbody></table>
+          <table class="blob-table"><thead><tr><th>Digest</th><th>大小</th><th>最近访问</th></tr></thead><tbody id="blobRows"><tr><td colspan="3" class="empty state-cell">正在加载缓存 Blob…</td></tr></tbody></table>
         </div>
       </section>
     </main>

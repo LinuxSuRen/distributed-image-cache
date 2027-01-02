@@ -124,14 +124,7 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 	}
 	if err != nil {
 		atomic.AddUint64(&p.misses, 1)
-		reader, err = route.Source.FetchBlob(r.Context(), repository, digest)
-		if err == nil {
-			err = p.blobs.Put(r.Context(), digest, reader)
-			_ = reader.Close()
-			if err == nil {
-				reader, err = p.blobs.Open(r.Context(), digest)
-			}
-		}
+		reader, err = p.fetchBlobFromSources(r.Context(), route.Source, repository, digest)
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -151,6 +144,37 @@ func (p *Proxy) serveBlob(w http.ResponseWriter, r *http.Request, repository, di
 		return
 	}
 	_, _ = io.Copy(w, reader)
+}
+
+// fetchBlobFromSources tries every candidate source and includes the local CAS
+// write in the attempt. A peer can return HTTP 200 with a truncated or
+// corrupted body; only a successful Put (with its SHA-256 verification) makes
+// that attempt count as a success and stops the fallback chain.
+func (p *Proxy) fetchBlobFromSources(ctx context.Context, source BlobSource, repository, digest string) (io.ReadCloser, error) {
+	var lastErr error
+	for _, candidate := range blobSources(source, repository) {
+		reader, err := candidate.FetchBlob(ctx, repository, digest)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		err = p.blobs.Put(ctx, digest, reader)
+		_ = reader.Close()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		reader, err = p.blobs.Open(ctx, digest)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return reader, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no blob source available")
+	}
+	return nil, lastErr
 }
 
 func (p *Proxy) blobsInfo(ctx context.Context, digest string) (store.BlobInfo, error) {

@@ -25,11 +25,14 @@ broadcast_address: "255.255.255.255:7948"
 broadcast_interval: "3s"
 peers:
   - "http://10.0.0.3:7947"
+peer_timeout: "5s"
 ```
 
 `bootstrap` 用于空的 Raft 数据目录。程序会在第一次启动时初始化单节点集群，之后即使配置仍然保留 `bootstrap: true`，也会检测已有 Raft 状态并恢复集群，不会再次调用 bootstrap。后续节点设置 `bootstrap: false`，通过 Leader join 接口加入。`peers` 是 blob P2P 地址，不是 Raft 地址。`control_peers` 是可用于自动加入的 Registry 控制地址，`raft_advertise` 必须是其他节点可连接的地址。配置中的时间值使用 Go duration 格式，例如 `10m`、`30s`。
 
 `cache_ttl` 同时控制 manifest 缓存过期；`gc_interval` 是后台清理周期；`max_cache_bytes` 约束 blob 与 manifest 的总占用，超限时按最旧优先回收，`/api/overview` 的 `cache.bytes` 反映两者之和。
+
+`peer_timeout` 用于限制 peer 健康探测，以及 peer blob 请求的 TCP 连接、TLS 握手和等待 HTTP 响应头的时间，默认值为 `5s`；未配置该项的旧配置文件会自动使用默认值。超时会记为 peer 失败并参与熔断。该超时不会限制已经建立连接后的大 blob 流式传输，避免把正常但较慢的下载误判为失败。健康探测会并发执行，多个无响应的 peer 不会串行累加等待时间。
 
 `upstream` 是未匹配请求使用的默认 Registry。`upstreams` 按缓存请求的 Host 选择上游，键值不带协议，例如 `ghcr-cache.example`。反向代理保留原始 Registry 域名时，也可以设置 `X-Registry-Host`，服务只会在配置映射中选择，不会根据请求头动态访问任意地址。Docker Registry 协议请求本身不会携带“原始上游”字段，因此同一个缓存 Host 无法自动区分多个 Registry。对于 Docker 客户端，请为每个上游配置一个指向缓存节点的 DNS 别名，并在镜像引用中使用该别名，例如 `ghcr-cache.example/org/image:tag`。Docker Hub 的 `registry-mirrors` 仍然走默认 `upstream`。
 
