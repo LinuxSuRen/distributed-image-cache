@@ -1,9 +1,15 @@
 (() => {
+  const REFRESH_INTERVAL = 5000
+  const REQUEST_TIMEOUT = 8000
   const refreshButton = document.querySelector('#refreshButton')
   const saveConfigButton = document.querySelector('#saveConfigButton')
-  let timer
-  let controller
-  let saveController
+  const connectionState = document.querySelector('#connectionState')
+  const healthMessage = document.querySelector('#healthMessage')
+  const sectionState = { overview: 'idle', blobs: 'idle', nodes: 'idle', peers: 'idle', config: 'idle' }
+  let refreshTimer = null
+  let activeRound = null
+  let stopped = false
+  let saveController = null
   let configDirty = false
 
   const api = async (path, signal, options = {}) => {
@@ -14,7 +20,7 @@
       return body.data ?? body
     } catch (error) {
       if (error.name === 'AbortError') throw error
-      if (error instanceof TypeError) throw new Error(`${path}：无法连接后端服务，请确认服务已启动`)
+      if (error instanceof TypeError) throw new Error('无法连接后端服务，请确认服务已启动')
       throw error
     }
   }
@@ -29,6 +35,19 @@
   }
 
   const text = (selector, value) => { document.querySelector(selector).textContent = value || '--' }
+  const setConnection = (label, modifier) => {
+    connectionState.textContent = label
+    connectionState.className = `status-dot ${modifier}`
+  }
+  const setTableMessage = (selector, message, tone) => {
+    const row = document.createElement('tr')
+    const cell = document.createElement('td')
+    cell.colSpan = 3
+    cell.className = tone === 'error' ? 'empty state-cell state-error' : 'empty state-cell'
+    cell.textContent = message
+    row.appendChild(cell)
+    document.querySelector(selector).replaceChildren(row)
+  }
   const renderConfig = (data) => {
     if (configDirty) return
     const upstream = document.querySelector('#configUpstream')
@@ -49,7 +68,7 @@
     }
     if (saveController) saveController.abort()
     saveController = new AbortController()
-    const timeout = setTimeout(() => saveController.abort(), 8000)
+    const timeout = setTimeout(() => saveController.abort(), REQUEST_TIMEOUT)
     saveConfigButton.disabled = true; text('#configMessage', '保存中')
     try {
       const data = await api('/api/config', saveController.signal, { method: 'PUT', headers: { Authorization: `Bearer ${document.querySelector('#configAdminToken').value}` }, body: JSON.stringify({ upstream: document.querySelector('#configUpstream').value.trim(), upstreams }) })
@@ -106,51 +125,110 @@
     text('#usagePercent', `${percent}%`)
     text('#usageDescription', `${formatBytes(used)} / ${formatBytes(capacity)} · ${data.cache?.blob_count ?? 0} 个 blob`)
     document.querySelector('#usageBar').style.width = `${percent}%`
-    document.querySelector('#healthMessage').textContent = '服务响应正常'
-    document.querySelector('#connectionState').textContent = '已连接'
-    document.querySelector('#connectionState').className = 'status-dot status-dot--ok'
+    healthMessage.textContent = '服务响应正常'
+    setConnection('已连接', 'status-dot--ok')
     text('#updatedAt', new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
   }
   const showError = (error) => {
     text('#serviceState', '不可用')
-    text('#healthMessage', error.message)
-    document.querySelector('#connectionState').textContent = '连接失败'
-    document.querySelector('#connectionState').className = 'status-dot status-dot--error'
+    healthMessage.textContent = error.message
+    setConnection('连接失败', 'status-dot--error')
   }
-  const load = async () => {
-    if (controller) controller.abort()
-    const currentController = new AbortController()
-    controller = currentController
-    let timedOut = false
-    const timeout = setTimeout(() => { timedOut = true; currentController.abort() }, 8000)
-    try {
-      // Share one signal for this refresh round. Each API request keeps its own
-      // fetch promise, so Promise.all does not cancel sibling requests.
-      const [overview, blobs, nodes, peers, configResult] = await Promise.all([
-        api('/api/overview', currentController.signal),
-        api('/api/cache/blobs?limit=20', currentController.signal),
-        api('/api/nodes', currentController.signal),
-        api('/api/peers', currentController.signal),
-        api('/api/config', currentController.signal).then((data) => ({ data })).catch((error) => ({ error })),
-      ])
-      update(overview); if (configResult.error) text('#configMessage', '配置接口不可用，请检查管理员配置')
-      else renderConfig(configResult.data)
-      renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
-    } catch (error) {
-      // A newer refresh or page navigation intentionally cancels this round.
-      if (error.name === 'AbortError' && !timedOut) return
-      showError(error.name === 'AbortError' ? new Error('请求超时，请检查服务状态后重试') : error)
-    } finally {
-      clearTimeout(timeout)
-      if (controller === currentController) controller = null
+
+  // Each section owns its request, timeout, and rendering. A slow section only
+  // updates its own block, while other sections keep their fresh data.
+  const sections = [
+    { name: 'overview', label: '概览', path: '/api/overview', onSuccess: update, onError: showError },
+    { name: 'blobs', label: '缓存 Blob', path: '/api/cache/blobs?limit=20', onSuccess: renderBlobs, onError: (error) => setTableMessage('#blobRows', error.message, 'error') },
+    { name: 'nodes', label: '集群节点', path: '/api/nodes', onSuccess: renderNodes, onError: (error) => setTableMessage('#nodeRows', error.message, 'error') },
+    { name: 'peers', label: 'Peer 状态', path: '/api/peers', onSuccess: renderPeers, onError: (error) => setTableMessage('#peerRows', error.message, 'error') },
+    { name: 'config', label: '配置', path: '/api/config', onSuccess: renderConfig, onError: (error) => text('#configMessage', error.message) },
+  ]
+
+  const markInitialLoading = () => {
+    if (sectionState.overview === 'idle') {
+      healthMessage.textContent = '检查中'
+      setConnection('连接中', 'status-dot--loading')
+    }
+    if (sectionState.blobs === 'idle') setTableMessage('#blobRows', '正在加载缓存 Blob…')
+    if (sectionState.nodes === 'idle') setTableMessage('#nodeRows', '正在加载集群节点…')
+    if (sectionState.peers === 'idle') setTableMessage('#peerRows', '正在加载 Peer 状态…')
+    if (sectionState.config === 'idle') text('#configMessage', '正在加载配置…')
+    for (const name of Object.keys(sectionState)) {
+      if (sectionState[name] === 'idle') sectionState[name] = 'loading'
     }
   }
-  const start = () => { load(); timer = setInterval(load, 5000) }
-  const stop = () => { clearInterval(timer); if (controller) controller.abort(); if (saveController) saveController.abort() }
+
+  const requestSection = async (round, section) => {
+    const controller = new AbortController()
+    round.controllers.add(controller)
+    let timedOut = false
+    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, REQUEST_TIMEOUT)
+    try {
+      let data
+      try {
+        data = await api(section.path, controller.signal)
+      } catch (error) {
+        if (round.cancelled) return
+        if (error.name === 'AbortError') {
+          if (!timedOut) return
+          sectionState[section.name] = 'error'
+          section.onError(new Error(`${section.label}请求超时（${REQUEST_TIMEOUT / 1000} 秒），请稍后重试`))
+          return
+        }
+        sectionState[section.name] = 'error'
+        section.onError(new Error(`${section.label}加载失败：${error.message}`))
+        return
+      }
+      if (round.cancelled) return
+      sectionState[section.name] = 'ok'
+      section.onSuccess(data)
+    } finally {
+      clearTimeout(timeout)
+      round.controllers.delete(controller)
+    }
+  }
+
+  const clearRefreshTimer = () => {
+    if (refreshTimer === null) return
+    clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
+  const cancelRound = (round) => {
+    round.cancelled = true
+    for (const controller of round.controllers) controller.abort()
+    round.controllers.clear()
+  }
+  const scheduleRefresh = () => {
+    if (stopped || activeRound) return
+    clearRefreshTimer()
+    refreshTimer = setTimeout(() => { refreshTimer = null; load() }, REFRESH_INTERVAL)
+  }
+  const load = async () => {
+    if (stopped) return
+    clearRefreshTimer()
+    // A manual refresh supersedes the in-flight round; each request's own
+    // timeout stays the only source of a timeout error.
+    if (activeRound) cancelRound(activeRound)
+    const round = { cancelled: false, controllers: new Set() }
+    activeRound = round
+    markInitialLoading()
+    await Promise.allSettled(sections.map((section) => requestSection(round, section)))
+    if (activeRound !== round) return
+    activeRound = null
+    scheduleRefresh()
+  }
+  const stop = () => {
+    stopped = true
+    clearRefreshTimer()
+    if (activeRound) { cancelRound(activeRound); activeRound = null }
+    if (saveController) saveController.abort()
+  }
+
   refreshButton.addEventListener('click', load)
   saveConfigButton.addEventListener('click', saveConfig)
   document.querySelector('#configUpstream').addEventListener('input', () => { configDirty = true })
   document.querySelector('#configUpstreams').addEventListener('input', () => { configDirty = true })
   window.addEventListener('beforeunload', stop, { once: true })
-  start()
+  load()
 })()

@@ -9,14 +9,44 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/config"
+	"github.com/linuxsuren/distributed-image-cache/internal/dockerdaemon"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
+
+func TestDockerCommandsUsePlatformDefaultConfigPath(t *testing.T) {
+	defaultPath, err := dockerdaemon.DefaultConfigPath(runtime.GOOS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"image-cache docker configure", "image-cache docker probe"} {
+		flags, path, err := newDockerDaemonFlagSet(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if *path != defaultPath {
+			t.Fatalf("%s default path=%q, want %q", name, *path, defaultPath)
+		}
+		for _, flagName := range []string{"daemon-config", "config"} {
+			flag := flags.Lookup(flagName)
+			if flag == nil || flag.DefValue != defaultPath {
+				t.Fatalf("%s -%s default=%v, want %q", name, flagName, flag, defaultPath)
+			}
+		}
+		var output strings.Builder
+		flags.SetOutput(&output)
+		flags.PrintDefaults()
+		if !strings.Contains(output.String(), defaultPath) {
+			t.Fatalf("%s help should show default %q: %s", name, defaultPath, output.String())
+		}
+	}
+}
 
 func TestManagementAPIAndEmbeddedUI(t *testing.T) {
 	blobs, err := store.NewFileStore(t.TempDir())

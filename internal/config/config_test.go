@@ -31,6 +31,46 @@ func TestLoadDefaultUsesEmbeddedProfile(t *testing.T) {
 	if cfg.Listen != "127.0.0.1:5000" || cfg.Upstream != "https://registry-1.docker.io" || !cfg.Bootstrap {
 		t.Fatalf("unexpected embedded default: %#v", cfg)
 	}
+	if cfg.PeerTimeout.Duration() != DefaultPeerTimeout {
+		t.Fatalf("peer timeout=%s, want %s", cfg.PeerTimeout.Duration(), DefaultPeerTimeout)
+	}
+}
+
+func TestLoadAppliesPeerTimeoutDefaultAndOverride(t *testing.T) {
+	base := "listen: 127.0.0.1:5000\npeer_listen: 0.0.0.0:7947\nupstream: https://registry.example\nstorage_path: ./data\ncache_ttl: 5m\ngc_interval: 1h\nmax_cache_bytes: 100\n"
+	for _, testCase := range []struct {
+		name string
+		yaml string
+		want time.Duration
+	}{
+		{name: "omitted uses default", yaml: base, want: DefaultPeerTimeout},
+		{name: "configured value is kept", yaml: base + "peer_timeout: 750ms\n", want: 750 * time.Millisecond},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			path := t.TempDir() + "/config.yaml"
+			if err := os.WriteFile(path, []byte(testCase.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.PeerTimeout.Duration() != testCase.want {
+				t.Fatalf("peer timeout=%s, want %s", cfg.PeerTimeout.Duration(), testCase.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsNegativePeerTimeout(t *testing.T) {
+	cfg := Config{Listen: "127.0.0.1:5000", PeerListen: "0.0.0.0:7947", Upstream: "https://registry.example", StoragePath: "./data", CacheTTL: Duration(time.Minute), GCInterval: Duration(time.Minute), MaxCacheBytes: 100}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("omitted peer_timeout should use the default: %v", err)
+	}
+	cfg.PeerTimeout = Duration(-time.Second)
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected a negative peer_timeout to be rejected")
+	}
 }
 
 func TestLoadWithDefaultFallsBackWhenStartedOutsideRepository(t *testing.T) {
