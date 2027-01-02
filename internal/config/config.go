@@ -31,6 +31,8 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 }
 func (d Duration) Duration() time.Duration { return time.Duration(d) }
 
+func (d Duration) MarshalYAML() (any, error) { return time.Duration(d).String(), nil }
+
 type Config struct {
 	Listen            string            `yaml:"listen"`
 	PeerListen        string            `yaml:"peer_listen"`
