@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 修复 `/api/peers` 变慢时管理台停在“连接中”的问题，各区块独立超时并展示降级错误
 - 新增 `image-cache docker probe` 只读检查 Docker mirror 健康状态
 - 管理台新增受保护的上游 Registry 配置表单
 - 配置保存后原子写入文件并立即替换运行中的 Registry 路由
