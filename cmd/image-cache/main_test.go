@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -702,6 +704,216 @@ func TestRoutingConfigValidationErrorsAreUserFacing(t *testing.T) {
 				t.Fatalf("invalid update changed runtime config: %#v", runtime.Current())
 			}
 		})
+	}
+}
+
+func TestPeersAPIReportsHealthPerRoute(t *testing.T) {
+	const token = "peer-secret"
+	good := []byte("hello")
+	bad := []byte("world")
+	corrupt := bytes.Repeat([]byte("x"), len(bad))
+	digestOf := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	goodDigest, badDigest := digestOf(good), digestOf(bad)
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.URL.Path == "/cache/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":{"healthy":true}}`)
+		case strings.HasPrefix(r.URL.Path, "/cache/v1/blobs/"):
+			var data []byte
+			switch {
+			case strings.HasSuffix(r.URL.Path, goodDigest):
+				data = good
+			case strings.HasSuffix(r.URL.Path, badDigest):
+				data = corrupt
+			default:
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer peer.Close()
+	defaultUpstream := httptest.NewServer(http.NotFoundHandler())
+	defer defaultUpstream.Close()
+	aliasUpstream := httptest.NewServer(http.NotFoundHandler())
+	defer aliasUpstream.Close()
+
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Listen:        "127.0.0.1:5000",
+		PeerListen:    "127.0.0.1:7947",
+		Upstream:      defaultUpstream.URL,
+		Upstreams:     map[string]string{"alias.test": aliasUpstream.URL},
+		Peers:         []string{peer.URL},
+		PeerTimeout:   config.Duration(time.Second),
+		ClusterToken:  token,
+		StoragePath:   t.TempDir(),
+		CacheTTL:      config.Duration(time.Hour),
+		GCInterval:    config.Duration(time.Hour),
+		MaxCacheBytes: 1 << 20,
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := registry.NewProxyWithResolver(blobs, runtime.resolver, filepath.Join(cfg.StoragePath, "manifests"), cfg.CacheTTL.Duration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(proxy, nil, blobs, runtime, proxy, runtime)
+	fetchBlob := func(host, digest string) int {
+		request := httptest.NewRequest(http.MethodGet, "/v2/library/test/blobs/"+digest, nil)
+		request.Host = host
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Code
+	}
+	if got := fetchBlob("alias.test", goodDigest); got != http.StatusOK {
+		t.Fatalf("alias route good blob status=%d", got)
+	}
+	// The corrupted payload records a peer failure on the alias route before
+	// the proxy falls back to that route's upstream.
+	if got := fetchBlob("alias.test", badDigest); got == http.StatusOK {
+		t.Fatal("alias route corrupt blob unexpectedly succeeded")
+	}
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/peers", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("peers status=%d body=%s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Items []p2p.PeerStatus `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Data.Items) != 2 {
+		t.Fatalf("peer items=%#v, want one item per route", payload.Data.Items)
+	}
+	byRoute := make(map[string]p2p.PeerStatus, len(payload.Data.Items))
+	for _, item := range payload.Data.Items {
+		if _, exists := byRoute[item.Route]; exists {
+			t.Fatalf("duplicate route in peer response: %#v", payload.Data.Items)
+		}
+		byRoute[item.Route] = item
+	}
+	defaultStatus, ok := byRoute["default"]
+	if !ok {
+		t.Fatalf("default route missing from peer response: %#v", payload.Data.Items)
+	}
+	aliasStatus, ok := byRoute["alias.test"]
+	if !ok {
+		t.Fatalf("alias route missing from peer response: %#v", payload.Data.Items)
+	}
+	if aliasStatus.URL != peer.URL || defaultStatus.URL != peer.URL {
+		t.Fatalf("peer URLs=%q/%q, want both %q", defaultStatus.URL, aliasStatus.URL, peer.URL)
+	}
+	if defaultStatus.Upstream != defaultUpstream.URL || aliasStatus.Upstream != aliasUpstream.URL {
+		t.Fatalf("route upstreams=%q/%q, want %q/%q", defaultStatus.Upstream, aliasStatus.Upstream, defaultUpstream.URL, aliasUpstream.URL)
+	}
+	if !defaultStatus.Healthy || !aliasStatus.Healthy {
+		t.Fatalf("healthy peer reported unhealthy: %#v", payload.Data.Items)
+	}
+	if aliasStatus.SuccessCount != 1 || aliasStatus.FailureCount != 1 || aliasStatus.LastFetchError == "" {
+		t.Fatalf("alias route stats=%#v, want one success and one failure with the last error", aliasStatus)
+	}
+	if defaultStatus.SuccessCount != 0 || defaultStatus.FailureCount != 0 {
+		t.Fatalf("default route stats=%#v, want no alias route traffic", defaultStatus)
+	}
+	for _, expected := range []string{`"route":"default"`, `"route":"alias.test"`, `"success_count":1`, `"failure_count":1`} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Fatalf("peer response missing %s: %s", expected, response.Body.String())
+		}
+	}
+}
+
+func TestRoutingUpdateRefreshesPeerHealthRoutes(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cache/v1/health" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer peer.Close()
+
+	cfg := config.Config{
+		Listen:         "127.0.0.1:5000",
+		PeerListen:     "127.0.0.1:7947",
+		Upstream:       "https://old-default.example",
+		Upstreams:      map[string]string{"old-route.example": "https://old-upstream.example"},
+		Peers:          []string{peer.URL},
+		PeerTimeout:    config.Duration(time.Second),
+		StoragePath:    t.TempDir(),
+		CacheTTL:       config.Duration(time.Hour),
+		GCInterval:     config.Duration(time.Hour),
+		MaxCacheBytes:  1 << 20,
+		AdminToken:     "secret",
+		EnableAdminOps: true,
+		ConfigPath:     filepath.Join(t.TempDir(), "config.yaml"),
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRoute := func(statuses []p2p.PeerStatus) map[string]p2p.PeerStatus {
+		routes := make(map[string]p2p.PeerStatus, len(statuses))
+		for _, status := range statuses {
+			routes[status.Route] = status
+		}
+		return routes
+	}
+	before := byRoute(runtime.Health(context.Background()))
+	if len(before) != 2 || before["default"].Upstream != cfg.Upstream || before["old-route.example"].Upstream != cfg.Upstreams["old-route.example"] {
+		t.Fatalf("initial peer routes=%#v", before)
+	}
+	if _, err := runtime.UpdateRouting("https://new-default.example", map[string]string{"new-route.example": "https://new-upstream.example"}); err != nil {
+		t.Fatal(err)
+	}
+	after := byRoute(runtime.Health(context.Background()))
+	if len(after) != 2 {
+		t.Fatalf("updated peer routes=%#v, want default and new-route.example", after)
+	}
+	if _, exists := after["old-route.example"]; exists {
+		t.Fatalf("removed route still reports peer health: %#v", after)
+	}
+	if after["default"].Upstream != "https://new-default.example" || after["new-route.example"].Upstream != "https://new-upstream.example" {
+		t.Fatalf("updated peer routes=%#v", after)
+	}
+}
+
+func TestRegistryRuntimeHealthReturnsEmptySliceWithoutSources(t *testing.T) {
+	for _, runtime := range []*registryRuntime{
+		{},
+		{peerRoutes: []peerHealthRoute{{route: "default"}}},
+	} {
+		statuses := runtime.Health(context.Background())
+		if statuses == nil || len(statuses) != 0 {
+			t.Fatalf("health=%#v, want a non-nil empty slice", statuses)
+		}
 	}
 }
 

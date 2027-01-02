@@ -524,7 +524,12 @@ func (s *Source) setToken(request *http.Request) {
 func (s *Source) Peers() []string { return append([]string(nil), s.peers...) }
 
 type PeerStatus struct {
-	URL            string `json:"url"`
+	URL string `json:"url"`
+	// Route and Upstream identify the registry route that owns this health
+	// entry. The default route reports "default"; an upstreams route reports
+	// its cache Host alias. Upstream is the configured upstream URL.
+	Route          string `json:"route,omitempty"`
+	Upstream       string `json:"upstream,omitempty"`
 	Healthy        bool   `json:"healthy"`
 	StatusCode     int    `json:"status_code"`
 	LatencyMS      int64  `json:"latency_ms"`
