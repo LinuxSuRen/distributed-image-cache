@@ -3,6 +3,7 @@
   const saveConfigButton = document.querySelector('#saveConfigButton')
   let timer
   let controller
+  let saveController
 
   const api = async (path, signal, options = {}) => {
     try {
@@ -44,11 +45,14 @@
       if (!domain || !/^https?:\/\//i.test(endpoint)) { text('#configMessage', '域名和 URL 格式无效'); return }
       upstreams[domain] = endpoint
     }
+    if (saveController) saveController.abort()
+    saveController = new AbortController()
+    const timeout = setTimeout(() => saveController.abort(), 8000)
     saveConfigButton.disabled = true; text('#configMessage', '保存中')
     try {
-      const data = await api('/api/config', undefined, { method: 'PUT', headers: { Authorization: `Bearer ${document.querySelector('#configAdminToken').value}` }, body: JSON.stringify({ upstream: document.querySelector('#configUpstream').value.trim(), upstreams }) })
+      const data = await api('/api/config', saveController.signal, { method: 'PUT', headers: { Authorization: `Bearer ${document.querySelector('#configAdminToken').value}` }, body: JSON.stringify({ upstream: document.querySelector('#configUpstream').value.trim(), upstreams }) })
       renderConfig(data); text('#configMessage', '已保存并立即生效')
-    } catch (error) { text('#configMessage', error.message) } finally { saveConfigButton.disabled = false }
+    } catch (error) { text('#configMessage', error.name === 'AbortError' ? '保存超时，请重试' : error.message) } finally { clearTimeout(timeout); saveConfigButton.disabled = false; saveController = null }
   }
   const renderBlobs = (data) => {
     const rows = document.querySelector('#blobRows')
@@ -119,14 +123,16 @@
     try {
       // Share one signal for this refresh round. Each API request keeps its own
       // fetch promise, so Promise.all does not cancel sibling requests.
-      const [overview, blobs, nodes, peers, config] = await Promise.all([
+      const [overview, blobs, nodes, peers, configResult] = await Promise.all([
         api('/api/overview', currentController.signal),
         api('/api/cache/blobs?limit=20', currentController.signal),
         api('/api/nodes', currentController.signal),
         api('/api/peers', currentController.signal),
-        api('/api/config', currentController.signal),
+        api('/api/config', currentController.signal).then((data) => ({ data })).catch((error) => ({ error })),
       ])
-      update(overview); renderConfig(config); renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
+      update(overview); if (configResult.error) text('#configMessage', '配置接口不可用，请检查管理员配置')
+      else renderConfig(configResult.data)
+      renderBlobs(blobs); renderNodes(nodes); renderPeers(peers)
     } catch (error) {
       // A newer refresh or page navigation intentionally cancels this round.
       if (error.name === 'AbortError' && !timedOut) return
@@ -137,7 +143,7 @@
     }
   }
   const start = () => { load(); timer = setInterval(load, 5000) }
-  const stop = () => { clearInterval(timer); if (controller) controller.abort() }
+  const stop = () => { clearInterval(timer); if (controller) controller.abort(); if (saveController) saveController.abort() }
   refreshButton.addEventListener('click', load)
   saveConfigButton.addEventListener('click', saveConfig)
   window.addEventListener('beforeunload', stop, { once: true })
