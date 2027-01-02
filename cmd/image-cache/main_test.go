@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,14 +13,17 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/linuxsuren/distributed-image-cache/internal/config"
 	"github.com/linuxsuren/distributed-image-cache/internal/dockerdaemon"
 	"github.com/linuxsuren/distributed-image-cache/internal/p2p"
+	"github.com/linuxsuren/distributed-image-cache/internal/registry"
 	"github.com/linuxsuren/distributed-image-cache/internal/store"
 )
 
@@ -208,6 +213,373 @@ func TestRoutingConfigAPISaveKeepsEnvironmentTokensOutOfFile(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("environment admin token stopped working after save: status=%d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestRoutingUpdateUsesNewManifestUpstreamImmediately(t *testing.T) {
+	newUpstream := func(calls *atomic.Int32, body string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Path, "/manifests/") {
+				http.NotFound(w, r)
+				return
+			}
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			_, _ = io.WriteString(w, body)
+		}))
+	}
+	var oldDefaultCalls, oldRouteCalls, newDefaultCalls, newRouteCalls atomic.Int32
+	oldDefault := newUpstream(&oldDefaultCalls, `{"source":"old-default"}`)
+	defer oldDefault.Close()
+	oldRoute := newUpstream(&oldRouteCalls, `{"source":"old-route"}`)
+	defer oldRoute.Close()
+	newDefault := newUpstream(&newDefaultCalls, `{"source":"new-default"}`)
+	defer newDefault.Close()
+	newRoute := newUpstream(&newRouteCalls, `{"source":"new-route"}`)
+	defer newRoute.Close()
+
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Listen:         "127.0.0.1:5000",
+		PeerListen:     "127.0.0.1:7947",
+		Upstream:       oldDefault.URL,
+		Upstreams:      map[string]string{"route.example": oldRoute.URL},
+		StoragePath:    t.TempDir(),
+		CacheTTL:       config.Duration(time.Hour),
+		GCInterval:     config.Duration(time.Hour),
+		MaxCacheBytes:  1 << 20,
+		AdminToken:     "secret",
+		EnableAdminOps: true,
+		ConfigPath:     filepath.Join(t.TempDir(), "config.yaml"),
+	}
+	runtime, err := newRegistryRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := registry.NewProxyWithResolver(blobs, runtime.resolver, filepath.Join(cfg.StoragePath, "manifests"), cfg.CacheTTL.Duration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := proxyHandlerWithRuntime(proxy, nil, blobs, runtime, proxy, runtime)
+	fetch := func(host string) string {
+		request := httptest.NewRequest(http.MethodGet, "/v2/library/test/manifests/latest", nil)
+		request.Host = host
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("manifest request for %s status=%d body=%s", host, response.Code, response.Body.String())
+		}
+		return response.Body.String()
+	}
+	if got := fetch("cache.example"); got != `{"source":"old-default"}` {
+		t.Fatalf("old default manifest %q", got)
+	}
+	if got := fetch("route.example"); got != `{"source":"old-route"}` {
+		t.Fatalf("old route manifest %q", got)
+	}
+
+	payload, err := json.Marshal(map[string]any{"upstream": newDefault.URL, "upstreams": map[string]string{"route.example": newRoute.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPut, "/api/config", strings.NewReader(string(payload)))
+	request.Header.Set("Authorization", "Bearer secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("config update status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	if got := fetch("cache.example"); got != `{"source":"new-default"}` {
+		t.Fatalf("new default manifest %q", got)
+	}
+	if got := fetch("route.example"); got != `{"source":"new-route"}` {
+		t.Fatalf("new route manifest %q", got)
+	}
+	if got := oldDefaultCalls.Load(); got != 1 {
+		t.Fatalf("old default upstream calls=%d", got)
+	}
+	if got := oldRouteCalls.Load(); got != 1 {
+		t.Fatalf("old route upstream calls=%d", got)
+	}
+	if got := newDefaultCalls.Load(); got != 1 {
+		t.Fatalf("new default upstream calls=%d", got)
+	}
+	if got := newRouteCalls.Load(); got != 1 {
+		t.Fatalf("new route upstream calls=%d", got)
+	}
+}
+
+func TestCollectEvictsOldestBlobAndManifestUnderMaxCacheBytes(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/manifests/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+		w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("a", 64))
+		_, _ = fmt.Fprintf(w, `{"tag":%q}`, filepath.Base(r.URL.Path))
+	}))
+	defer upstream.Close()
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDir := t.TempDir()
+	client, err := registry.NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := registry.NewProxy(blobs, client, registry.UpstreamSource{Client: client}, manifestDir, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobA := strings.Repeat("a", 300)
+	blobB := strings.Repeat("b", 400)
+	digestA := putTestBlob(t, blobs, blobA)
+	digestB := putTestBlob(t, blobs, blobB)
+	for _, tag := range []string{"first", "second"} {
+		response := httptest.NewRecorder()
+		proxy.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v2/library/test/manifests/"+tag, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("manifest %s status=%d body=%s", tag, response.Code, response.Body.String())
+		}
+	}
+	manifestEntries, err := proxy.ManifestEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifestEntries) != 2 {
+		t.Fatalf("manifest entries=%d", len(manifestEntries))
+	}
+	now := time.Now()
+	setBlobTime := func(digest string, at time.Time) {
+		path := filepath.Join(blobs.Root(), "blobs", "sha256", strings.TrimPrefix(digest, "sha256:"))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setManifestTime := func(key string, at time.Time) {
+		for _, suffix := range []string{".body", ".meta"} {
+			if err := os.Chtimes(filepath.Join(manifestDir, key+suffix), at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setBlobTime(digestA, now.Add(-4*time.Minute))
+	setManifestTime(manifestEntries[0].Key, now.Add(-3*time.Minute))
+	setBlobTime(digestB, now.Add(-2*time.Minute))
+	setManifestTime(manifestEntries[1].Key, now.Add(-1*time.Minute))
+
+	total := int64(len(blobA)+len(blobB)) + manifestEntries[0].Size + manifestEntries[1].Size
+	maxBytes := total - int64(len(blobA)) - manifestEntries[0].Size
+	if err := collect(context.Background(), blobs, proxy, maxBytes, now); err != nil {
+		t.Fatal(err)
+	}
+	remainingBlobs, err := blobs.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remainingBlobs) != 1 || remainingBlobs[0].Digest != digestB {
+		t.Fatalf("unexpected remaining blobs %#v", remainingBlobs)
+	}
+	remainingManifests, err := proxy.ManifestEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remainingManifests) != 1 || remainingManifests[0].Key != manifestEntries[1].Key {
+		t.Fatalf("unexpected remaining manifests %#v", remainingManifests)
+	}
+	stats, err := proxy.ManifestStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Count != 1 || stats.Bytes != manifestEntries[1].Size {
+		t.Fatalf("unexpected manifest stats after eviction %#v", stats)
+	}
+	totalAfter := remainingBlobs[0].Size + stats.Bytes
+	if totalAfter != maxBytes {
+		t.Fatalf("remaining cache bytes=%d, want %d", totalAfter, maxBytes)
+	}
+	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: upstream.URL, StoragePath: blobs.Root(), MaxCacheBytes: maxBytes}
+	handler := proxyHandler(proxy, nil, blobs, cfg, proxy, p2p.NewSource(nil))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/overview", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", response.Code, response.Body.String())
+	}
+	var envelope struct {
+		Data overviewResponse `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data.Cache.Bytes != totalAfter || envelope.Data.Cache.ManifestCount != 1 || envelope.Data.Cache.MaxBytes != maxBytes {
+		t.Fatalf("unexpected overview after collection %#v", envelope.Data.Cache)
+	}
+	diskBytes := diskUsageBytes(t, filepath.Join(blobs.Root(), "blobs", "sha256")) + diskUsageBytes(t, manifestDir)
+	if diskBytes != envelope.Data.Cache.Bytes {
+		t.Fatalf("disk usage=%d, overview bytes=%d", diskBytes, envelope.Data.Cache.Bytes)
+	}
+	for _, suffix := range []string{".body", ".meta"} {
+		if _, err := os.Stat(filepath.Join(manifestDir, manifestEntries[0].Key+suffix)); !os.IsNotExist(err) {
+			t.Fatalf("evicted manifest file %s still exists", suffix)
+		}
+	}
+	files, err := os.ReadDir(manifestDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("unexpected manifest directory contents: %v", files)
+	}
+	assertNoTempFiles(t, manifestDir)
+}
+
+func TestCollectRemovesExpiredManifests(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/manifests/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+		_, _ = io.WriteString(w, `{"schemaVersion":2}`)
+	}))
+	defer upstream.Close()
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestDir := t.TempDir()
+	client, err := registry.NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := registry.NewProxy(blobs, client, registry.UpstreamSource{Client: client}, manifestDir, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"expired", "kept"} {
+		response := httptest.NewRecorder()
+		proxy.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v2/library/test/manifests/"+tag, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("manifest %s status=%d body=%s", tag, response.Code, response.Body.String())
+		}
+	}
+	entries, err := proxy.ManifestEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("manifest entries=%d", len(entries))
+	}
+	expiredAt := time.Now().Add(-2 * time.Minute)
+	for _, suffix := range []string{".body", ".meta"} {
+		if err := os.Chtimes(filepath.Join(manifestDir, entries[0].Key+suffix), expiredAt, expiredAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := collect(context.Background(), blobs, proxy, 1<<20, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := proxy.ManifestEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Key != entries[1].Key {
+		t.Fatalf("unexpected remaining manifests %#v", remaining)
+	}
+	stats, err := proxy.ManifestStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Count != 1 || stats.Bytes != entries[1].Size {
+		t.Fatalf("unexpected manifest stats after expiry cleanup %#v", stats)
+	}
+	assertNoTempFiles(t, manifestDir)
+}
+
+func TestOverviewAndMetricsIncludeManifestCache(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/manifests/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+		w.Header().Set("Docker-Content-Digest", "sha256:"+strings.Repeat("b", 64))
+		_, _ = io.WriteString(w, `{"schemaVersion":2}`)
+	}))
+	defer upstream.Close()
+	blobs, err := store.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobBody := "hello"
+	putTestBlob(t, blobs, blobBody)
+	manifestDir := t.TempDir()
+	client, err := registry.NewClient(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := registry.NewProxy(blobs, client, registry.UpstreamSource{Client: client}, manifestDir, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{NodeID: "node-a", ClusterID: "cluster-a", Upstream: upstream.URL, StoragePath: blobs.Root(), MaxCacheBytes: 1 << 20}
+	handler := proxyHandler(proxy, nil, blobs, cfg, proxy, p2p.NewSource(nil))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v2/library/test/manifests/latest", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("manifest status=%d body=%s", response.Code, response.Body.String())
+	}
+	manifestStats, err := proxy.ManifestStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifestStats.Count != 1 || manifestStats.Bytes == 0 {
+		t.Fatalf("unexpected manifest stats %#v", manifestStats)
+	}
+	totalBytes := int64(len(blobBody)) + manifestStats.Bytes
+
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/overview", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", response.Code, response.Body.String())
+	}
+	var envelope struct {
+		Data overviewResponse `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data.Cache.Bytes != totalBytes {
+		t.Fatalf("overview cache bytes=%d, want %d", envelope.Data.Cache.Bytes, totalBytes)
+	}
+	if envelope.Data.Cache.BlobCount != 1 || envelope.Data.Cache.ManifestCount != 1 || envelope.Data.Cache.ManifestBytes != manifestStats.Bytes {
+		t.Fatalf("unexpected overview cache stats %#v", envelope.Data.Cache)
+	}
+	if !strings.Contains(response.Body.String(), `"manifest_count":1`) || !strings.Contains(response.Body.String(), `"manifest_bytes":`) {
+		t.Fatalf("overview JSON missing manifest fields: %s", response.Body.String())
+	}
+
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("metrics status=%d body=%s", response.Code, response.Body.String())
+	}
+	metrics := response.Body.String()
+	for _, line := range []string{
+		fmt.Sprintf("image_cache_manifest_count %d", manifestStats.Count),
+		fmt.Sprintf("image_cache_manifest_bytes %d", manifestStats.Bytes),
+		fmt.Sprintf("image_cache_blob_bytes %d", len(blobBody)),
+		fmt.Sprintf("image_cache_bytes %d", totalBytes),
+	} {
+		if !strings.Contains(metrics, line) {
+			t.Fatalf("metrics missing %q:\n%s", line, metrics)
+		}
 	}
 }
 
@@ -417,4 +789,47 @@ func TestCacheCLIConvertsServiceErrors(t *testing.T) {
 	if strings.Contains(fmt.Sprint(err), "admin_required") || strings.Contains(fmt.Sprint(err), server.URL) || strings.Contains(fmt.Sprint(err), url.PathEscape(digest)) {
 		t.Fatalf("service error leaked implementation details: %v", err)
 	}
+}
+
+func putTestBlob(t *testing.T, blobs *store.FileStore, body string) string {
+	t.Helper()
+	sum := sha256.Sum256([]byte(body))
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	if err := blobs.Put(context.Background(), digest, strings.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("temporary manifest file left behind: %s", entry.Name())
+		}
+	}
+}
+
+func diskUsageBytes(t *testing.T, dir string) int64 {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += info.Size()
+	}
+	return total
 }

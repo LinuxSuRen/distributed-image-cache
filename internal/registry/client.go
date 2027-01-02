@@ -26,6 +26,11 @@ func NewClient(baseURL string) (*Client, error) {
 	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 10 * time.Minute}}, nil
 }
 
+// BaseURL returns the normalized upstream URL. Routing uses it as part of the
+// manifest cache key so a configuration change cannot reuse entries produced
+// by a different upstream.
+func (c *Client) BaseURL() string { return c.baseURL }
+
 func (c *Client) Fetch(ctx context.Context, path string, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
